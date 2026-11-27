@@ -89,10 +89,11 @@ const lines = [
   ...m.trials.map((t) => `  ${t.kept ? 'kept    ' : 'not kept'} ${t.label}: leave-one-out ${t.loo_before} -> ${t.loo_after}, walk-forward ${t.wf_before} -> ${t.wf_after}`),
   `held-out typical miss (mean abs log): leave-one-out ${m.loo_miss} (${factor(m.loo_miss)}), walk-forward ${m.wf_miss} (${factor(m.wf_miss)}) on ${m.wf_tested}; base-only ${m.loo_base} / ${m.wf_base}`,
   `ranges: P25-P75 held ${(m.coverage.inner * 100).toFixed(0)}%, P10-P90 held ${(m.coverage.outer * 100).toFixed(0)}% of ${m.coverage.n} comparables on the half they were not built from`,
-  `launch odds (${radar.odds.recipe}): held-out Brier ${radar.odds.brier} against ${radar.odds.base_brier} for the base rate ${radar.odds.base_rate}`,
-  ...radar.odds.trials.map((t) => `  ${t.kept ? 'kept    ' : 'not kept'} odds peers by ${t.label}: Brier ${t.brier}`),
+  `bootstrap, ${m.bootstrap.refits} seeded refits: base ${m.base} +- ${m.bootstrap.base_se}, size slope ${m.size_slope} +- ${m.bootstrap.size_se}; a row's rank moves ${(radar.rows.reduce((s, r) => s + r.rank_hi - r.rank_lo, 0) / radar.rows.length).toFixed(1)} places on average between its 5th and 95th percentile`,
+  `launch odds (${radar.odds.kept_labels.join(' + ')}): held-out Brier ${radar.odds.loo} leave-one-out and ${radar.odds.fold} by folds, against ${radar.odds.base_loo} and ${radar.odds.base_fold} for the base rate ${radar.odds.base_rate}`,
+  ...radar.odds.trials.map((t) => `  ${t.kept ? 'kept    ' : 'not kept'} odds peers by ${t.label}: leave-one-out ${t.loo_before} -> ${t.loo_after}, folds ${t.fold_before} -> ${t.fold_after}`),
   `board: ${board.length} rows, total implied value $${radar.total_implied_usd.toLocaleString('en-US')}`,
-  `farm verdicts at $${radar.farm.deposit_usd} and a ${radar.farm.drop_share * 100}% drop share: ${['FARM', 'MARGINAL', 'SKIP'].map((v) => `${board.filter((r) => r.verdict === v).length} ${v}`).join(', ')}`,
+  `farm verdicts at a deposit of ${radar.farm.deposit_share * 100}% of TVL ($${radar.farm.deposit_min_usd} to $${radar.farm.deposit_max_usd}), a ${radar.farm.drop_share * 100}% drop share and ${radar.farm.hold_weeks} weeks:${['FARM', 'MARGINAL', 'SKIP'].map((v) => `${board.filter((r) => r.verdict === v).length} ${v}`).join(', ')}`,
 ];
 process.stdout.write(`token radar: ${lines.join('\ntoken radar: ')}\n`);
 

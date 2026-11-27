@@ -1,19 +1,24 @@
 // The multiple: log(market cap / TVL) fitted on the snapshot's priced comparables, with every
 // candidate term tested out of sample two ways before it is allowed into the model.
 
-export type Term = 'size' | 'curve' | 'category' | 'growth' | 'years' | 'chains';
+export type Term = 'size' | 'curve' | 'category' | 'growth' | 'growth_rank' | 'growth_step' | 'years' | 'chains';
+
+/** The three shapes 7-day growth is tried in. Each is a separate candidate and must pass both tests alone. */
+export const GROWTH_TERMS: Term[] = ['growth', 'growth_rank', 'growth_step'];
 
 export const TERM_LABEL: Record<Term, string> = {
   size: 'Size slope, ln(TVL)',
   curve: 'Size curve, ln(TVL) squared',
   category: 'Category effect (ridge)',
-  growth: '7-day TVL growth',
+  growth: '7-day growth, linear (clamped ±50%)',
+  growth_rank: '7-day growth, rank in the snapshot',
+  growth_step: '7-day growth, step at ±5%',
   years: 'Years listed',
   chains: 'Chain count',
 };
 
 /** The order candidates are tried in. Each is tested against the model kept so far. */
-export const CANDIDATES: Term[] = ['size', 'curve', 'category', 'growth', 'years', 'chains'];
+export const CANDIDATES: Term[] = ['size', 'curve', 'category', 'growth', 'growth_rank', 'growth_step', 'years', 'chains'];
 
 /** Ridge strengths tried for the category effect. Larger pulls thin categories harder toward zero. */
 export const RIDGE_GRID = [2, 4, 8, 16];
@@ -25,6 +30,8 @@ export interface Features {
   ln_size: number; // ln(TVL / $100M)
   category: string;
   growth: number; // 7-day change as a fraction, clamped to +-0.5, 0 when unreported
+  growth_rank: number; // its percentile among every reported 7-day change in the snapshot, minus 0.5
+  growth_step: number; // -1 under -5%, +1 over +5%, 0 between or unreported
   years: number; // years listed minus 2
   ln_chains: number; // ln(chain count)
 }
@@ -42,6 +49,8 @@ export interface Fit {
   size: number;
   curve: number;
   growth: number;
+  growth_rank: number;
+  growth_step: number;
   years: number;
   chains: number;
   category: Record<string, number>;
@@ -52,15 +61,26 @@ export interface Contribution {
   base: number;
   size: number;
   category: number;
+  growth: number;
   other: number;
 }
 
-export function featuresOf(tvl: number, category: string | null, change7d: number | null, yearsListed: number, chainCount: number): Features {
+/** Where a 7-day change sits among all the snapshot's reported changes (sorted ascending): 0 lowest, 1 highest. */
+export function percentileOf(sortedChanges: number[], change7d: number | null): number {
+  if (change7d === null || sortedChanges.length < 2) return 0.5;
+  let below = 0;
+  for (const c of sortedChanges) if (c < change7d) below++;
+  return below / (sortedChanges.length - 1);
+}
+
+export function featuresOf(tvl: number, category: string | null, change7d: number | null, yearsListed: number, chainCount: number, sortedChanges: number[]): Features {
   const g = change7d === null ? 0 : change7d / 100;
   return {
     ln_size: Math.log(tvl / REFERENCE.tvl_usd),
     category: category ?? 'Uncategorised',
     growth: Math.max(-REFERENCE.growth_clamp, Math.min(REFERENCE.growth_clamp, g)),
+    growth_rank: Math.min(1, percentileOf(sortedChanges, change7d)) - 0.5,
+    growth_step: g > 0.05 ? 1 : g < -0.05 ? -1 : 0,
     years: Math.min(REFERENCE.years_cap, yearsListed) - REFERENCE.years,
     ln_chains: Math.log(Math.max(1, chainCount)),
   };
@@ -132,7 +152,7 @@ export function fitMultiple(train: Comparable[], terms: Term[], lambda: number):
   }
   for (let i = 0; i < width; i++) xtx[i]![i]! += i > numeric.length ? lambda : 1e-8;
   const beta = solve(xtx, xty);
-  const fit: Fit = { terms, lambda, base: beta[0]!, size: 0, curve: 0, growth: 0, years: 0, chains: 0, category: {}, clip };
+  const fit: Fit = { terms, lambda, base: beta[0]!, size: 0, curve: 0, growth: 0, growth_rank: 0, growth_step: 0, years: 0, chains: 0, category: {}, clip };
   numeric.forEach((t, i) => (fit[t as Exclude<Term, 'category'>] = beta[1 + i]!));
   cats.forEach((name, i) => (fit.category[name] = beta[1 + numeric.length + i]!));
   return fit;
@@ -142,6 +162,8 @@ function numericValue(term: Term, c: Features): number {
   if (term === 'size') return c.ln_size;
   if (term === 'curve') return c.ln_size * c.ln_size;
   if (term === 'growth') return c.growth;
+  if (term === 'growth_rank') return c.growth_rank;
+  if (term === 'growth_step') return c.growth_step;
   if (term === 'years') return c.years;
   return c.ln_chains;
 }
@@ -152,13 +174,46 @@ export function contributions(fit: Fit, c: Features): Contribution {
     base: fit.base,
     size: fit.size * c.ln_size + fit.curve * c.ln_size * c.ln_size,
     category: fit.category[c.category] ?? 0,
-    other: fit.growth * c.growth + fit.years * c.years + fit.chains * c.ln_chains,
+    growth: fit.growth * c.growth + fit.growth_rank * c.growth_rank + fit.growth_step * c.growth_step,
+    other: fit.years * c.years + fit.chains * c.ln_chains,
   };
 }
 
 export function predictLn(fit: Fit, c: Features): number {
   const k = contributions(fit, c);
-  return k.base + k.size + k.category + k.other;
+  return k.base + k.size + k.category + k.growth + k.other;
+}
+
+/** A small seeded generator (mulberry32): the bootstrap draws the same resamples on every run. */
+export function seededRandom(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export const BOOTSTRAP = { refits: 400, seed: 20261114 };
+
+/** Refit the kept model on resamples of the comparables drawn with replacement: how far would the fit move on other data? */
+export function bootstrapFits(comps: Comparable[], terms: Term[], lambda: number): Fit[] {
+  const random = seededRandom(BOOTSTRAP.seed);
+  const fits: Fit[] = [];
+  for (let b = 0; b < BOOTSTRAP.refits; b++) {
+    const sample: Comparable[] = [];
+    for (let i = 0; i < comps.length; i++) sample.push(comps[Math.floor(random() * comps.length)]!);
+    fits.push(fitMultiple(sample, terms, lambda));
+  }
+  return fits;
+}
+
+/** Standard deviation of one coefficient across the refits: its bootstrap standard error. */
+export function standardError(values: number[]): number {
+  const mean = values.reduce((s, v) => s + v, 0) / values.length;
+  return Math.sqrt(values.reduce((s, v) => s + (v - mean) ** 2, 0) / (values.length - 1));
 }
 
 /** Leave-one-out: each comparable is priced by a model fitted on all the others. Returns real minus estimate. */

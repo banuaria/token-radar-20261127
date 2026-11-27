@@ -2,11 +2,11 @@
 // plus everything the dashboard shows, so the page and board.json carry the same numbers.
 
 import { type Group, type Protocol, type Snapshot, USABLE_CAP_USD, daysBetween, earliestListing, placeProtocol, recordsToken } from './snapshot.ts';
-import { type Bands, type Comparable, type Features, bandsFrom, contributions, featuresOf, fitMultiple, leaveOneOut, medianMiss, REFERENCE, selectTerms, splitCoverage, typicalMiss, walkForward, WALK_FORWARD_SEED } from './fit.ts';
-import { type Peer, ODDS, peerOdds, selectOdds } from './odds.ts';
+import { type Bands, type Comparable, type Features, bandsFrom, BOOTSTRAP, bootstrapFits, contributions, featuresOf, fitMultiple, GROWTH_TERMS, leaveOneOut, medianMiss, predictLn, quantile, REFERENCE, selectTerms, splitCoverage, standardError, typicalMiss, walkForward, WALK_FORWARD_SEED } from './fit.ts';
+import { type Peer, FACTORS, ODDS, peerOdds, selectOdds } from './odds.ts';
 import { type Economics, type PlanStep, buildPlan, FAMILIES, familyKey, FARM, farmEconomics } from './farm.ts';
 
-export const MODEL_VERSION = 'peer-multiple-2';
+export const MODEL_VERSION = 'peer-multiple-3';
 
 const round = (n: number, places: number): number => {
   const k = 10 ** places;
@@ -28,19 +28,30 @@ export interface RadarRow {
   ln_base: number;
   ln_size: number;
   ln_category: number;
+  ln_growth: number; // zero unless a growth term passed both held-out tests
   multiple: number;
   odds: number;
   odds_peers: number;
   odds_peers_with_token: number;
   implied_value_usd: number;
   range: { p10: number; p25: number; p75: number; p90: number };
+  /** The 5th and 95th percentile of this row's rank across the bootstrap refits of the multiple. */
+  rank_lo: number;
+  rank_hi: number;
   peers: number[]; // indexes into priced[]
   play: string;
+  risk: string;
   tx_usd: number;
-  fixed_usd: number;
-  bps: number;
-  minutes: number;
-  econ: Economics;
+  /** The plan's cost model, so the page can re-price it at another deposit or horizon. */
+  deposit_usd: number;
+  once_usd: number;
+  visit_usd: number;
+  every_weeks: number;
+  once_min: number;
+  visit_min: number;
+  bps_once: number;
+  bps_week: number;
+  econ: Economics; // at the default deposit, drop share and horizon
   steps: PlanStep[];
 }
 
@@ -72,19 +83,23 @@ export interface BoardRow {
   launch_odds: number;
   implied_p25_usd: number;
   implied_p75_usd: number;
+  rank_p5: number;
+  rank_p95: number;
+  plan_deposit_usd: number;
   verdict: string;
 }
 
-/** The value of one row. dashboard/app.js impliedFromTerms() is the same line. */
-export function impliedValue(tvl: number, lnBase: number, lnSize: number, lnCategory: number, odds: number): number {
-  return Math.max(1, Math.round(tvl * Math.exp(lnBase + lnSize + lnCategory) * odds));
+/** The value of one row. dashboard/radar.js impliedFromTerms() is the same line. */
+export function impliedValue(tvl: number, lnBase: number, lnSize: number, lnCategory: number, lnGrowth: number, odds: number): number {
+  return Math.max(1, Math.round(tvl * Math.exp(lnBase + lnSize + lnCategory + lnGrowth) * odds));
 }
 
 export function buildRadar(snapshot: Snapshot) {
   const watch = new Set(snapshot.watchlist);
   const first = earliestListing(snapshot);
   const years = (p: Protocol): number => daysBetween(p.listed_at ?? first, snapshot.as_of) / 365.25;
-  const feat = (p: Protocol): Features => featuresOf(p.tvl_usd, p.category, p.change_7d, years(p), p.chains.length);
+  const sortedChanges = snapshot.protocols.map((p) => p.change_7d).filter((c): c is number => c !== null).sort((a, b) => a - b);
+  const feat = (p: Protocol): Features => featuresOf(p.tvl_usd, p.category, p.change_7d, years(p), p.chains.length, sortedChanges);
 
   // 1. Every protocol in exactly one group.
   const placed = snapshot.protocols.map((p) => ({ p, ...placeProtocol(p, snapshot, watch) }));
@@ -103,7 +118,10 @@ export function buildRadar(snapshot: Snapshot) {
   const coverage = splitCoverage(byListing);
 
   // 3. Launch odds from the peers' record, scored against the base rate.
-  const universe: Peer[] = snapshot.protocols.map((p) => ({ slug: p.slug, category: p.category ?? 'Uncategorised', ln_tvl: Math.log(p.tvl_usd), years: years(p), growth: feat(p).growth, token: recordsToken(p) }));
+  const universe: Peer[] = snapshot.protocols.map((p) => {
+    const f = feat(p);
+    return { slug: p.slug, category: f.category, ln_tvl: Math.log(p.tvl_usd), years: years(p), growth: f.growth, growth_rank: f.growth_rank, growth_step: f.growth_step, token: recordsToken(p) };
+  });
   const peerBySlug = new Map(universe.map((u) => [u.slug, u]));
   const oddsModel = selectOdds(universe);
 
@@ -135,18 +153,19 @@ export function buildRadar(snapshot: Snapshot) {
     const lnBase = round(k.base + k.other, 6);
     const lnSize = round(k.size, 6);
     const lnCategory = round(k.category, 6);
-    const lnMultiple = lnBase + lnSize + lnCategory;
-    const o = peerOdds(peerBySlug.get(p.slug)!, universe, oddsModel.recipe, oddsModel.base_rate);
+    const lnGrowth = round(k.growth, 6);
+    const lnMultiple = lnBase + lnSize + lnCategory + lnGrowth;
+    const o = peerOdds(peerBySlug.get(p.slug)!, universe, oddsModel.factors, oddsModel.base_rate);
     const odds = round(o.odds, 4);
-    const implied = impliedValue(p.tvl_usd, lnBase, lnSize, lnCategory, odds);
+    const implied = impliedValue(p.tvl_usd, lnBase, lnSize, lnCategory, lnGrowth, odds);
     const at = (q: number): number => Math.max(1, Math.round(p.tvl_usd * Math.exp(lnMultiple + q) * odds));
     const nearest = comps
       .map((c, i) => ({ i, d: (c.category === f.category ? 0 : 2) + Math.abs(c.ln_size - f.ln_size) }))
       .sort((a, b) => a.d - b.d || a.i - b.i)
       .slice(0, 5)
       .map((x) => x.i);
-    const plan = buildPlan(p);
-    const econ = farmEconomics({ tvl_usd: p.tvl_usd, change_7d: p.change_7d, implied_value_usd: implied, fixed_usd: plan.fixed_usd, bps: plan.bps, minutes: plan.minutes }, FARM.deposit_usd, FARM.drop_share);
+    const plan = buildPlan({ ...p, years_listed: years(p) });
+    const econ = farmEconomics({ tvl_usd: p.tvl_usd, change_7d: p.change_7d, implied_value_usd: implied, plan }, plan.deposit_usd, FARM.drop_share, FARM.hold_weeks);
     const row: RadarRow = {
       rank: 0,
       slug: p.slug,
@@ -161,18 +180,27 @@ export function buildRadar(snapshot: Snapshot) {
       ln_base: lnBase,
       ln_size: lnSize,
       ln_category: lnCategory,
+      ln_growth: lnGrowth,
       multiple: round(Math.exp(lnMultiple), 4),
       odds,
       odds_peers: round(o.peers, 1),
       odds_peers_with_token: round(o.with_token, 1),
       implied_value_usd: implied,
       range: { p10: at(bands.p10), p25: at(bands.p25), p75: at(bands.p75), p90: at(bands.p90) },
+      rank_lo: 0,
+      rank_hi: 0,
       peers: nearest,
       play: plan.play_label,
+      risk: plan.risk_label,
       tx_usd: FAMILIES[familyKey(p.chains[0] ?? '')]!.tx_usd,
-      fixed_usd: plan.fixed_usd,
-      bps: plan.bps,
-      minutes: plan.minutes,
+      deposit_usd: plan.deposit_usd,
+      once_usd: plan.once_usd,
+      visit_usd: plan.visit_usd,
+      every_weeks: plan.every_weeks,
+      once_min: plan.once_min,
+      visit_min: plan.visit_min,
+      bps_once: plan.bps_once,
+      bps_week: plan.bps_week,
       econ,
       steps: plan.steps,
     };
@@ -180,6 +208,23 @@ export function buildRadar(snapshot: Snapshot) {
   });
   scored.sort((a, b) => b.implied_value_usd - a.implied_value_usd || (a.slug < b.slug ? -1 : 1));
   scored.forEach((r, i) => (r.rank = i + 1));
+
+  // 5. Uncertainty of the fit: refit the kept model on seeded resamples of the comparables, re-rank the
+  //    board under each refit (the odds held fixed), and keep each row's 5th to 95th percentile rank.
+  const refits = bootstrapFits(comps, selection.terms, selection.lambda);
+  const rowFeatures = new Map(rankable.map(({ p }) => [p.slug, feat(p)]));
+  const ranksSeen = scored.map(() => [] as number[]);
+  for (const refit of refits) {
+    const values = scored.map((r, i) => ({ i, v: r.tvl_usd * Math.exp(predictLn(refit, rowFeatures.get(r.slug)!)) * r.odds }));
+    values.sort((a, b) => b.v - a.v || a.i - b.i);
+    values.forEach((x, at) => ranksSeen[x.i]!.push(at + 1));
+  }
+  scored.forEach((r, i) => {
+    const sorted = ranksSeen[i]!.sort((a, b) => a - b);
+    r.rank_lo = Math.round(quantile(sorted, 0.05));
+    r.rank_hi = Math.round(quantile(sorted, 0.95));
+  });
+  const se = (pick: (f: (typeof refits)[number]) => number): number => round(standardError(refits.map(pick)), 4);
 
   const board: BoardRow[] = scored.map((r) => ({
     slug: r.slug,
@@ -194,6 +239,9 @@ export function buildRadar(snapshot: Snapshot) {
     launch_odds: r.odds,
     implied_p25_usd: r.range.p25,
     implied_p75_usd: r.range.p75,
+    rank_p5: r.rank_lo,
+    rank_p95: r.rank_hi,
+    plan_deposit_usd: r.deposit_usd,
     verdict: r.econ.verdict,
   }));
 
@@ -228,7 +276,9 @@ export function buildRadar(snapshot: Snapshot) {
       base_multiple: round(Math.exp(fit.base), 4),
       size_slope: round(fit.size, 6),
       size_curve: round(fit.curve, 6),
-      category_effects: Object.keys(fit.category).sort().map((k) => ({ category: k, effect: round(fit.category[k]!, 4), n: comps.filter((c) => c.category === k).length })),
+      bootstrap: { refits: BOOTSTRAP.refits, seed: BOOTSTRAP.seed, base_se: se((f) => f.base), size_se: se((f) => f.size) },
+      category_effects: Object.keys(fit.category).sort().map((k) => ({ category: k, effect: round(fit.category[k]!, 4), se: se((f) => f.category[k] ?? 0), n: comps.filter((c) => c.category === k).length })),
+      growth_terms: GROWTH_TERMS,
       clip: [round(fit.clip[0], 3), round(fit.clip[1], 3)],
       trials: selection.trials.map((t) => ({ term: t.term, label: t.label, kept: t.kept, lambda: t.lambda, loo_before: round(t.loo_before, 4), loo_after: round(t.loo_after, 4), wf_before: round(t.wf_before, 4), wf_after: round(t.wf_after, 4) })),
       loo_base: round(selection.loo_base, 4),
@@ -246,10 +296,13 @@ export function buildRadar(snapshot: Snapshot) {
     odds: {
       universe: universe.length,
       base_rate: round(oddsModel.base_rate, 4),
-      base_brier: round(oddsModel.base_brier, 4),
-      brier: round(oddsModel.brier, 4),
-      recipe: oddsModel.recipe === null ? 'base rate' : oddsModel.recipe.label,
-      trials: oddsModel.trials.map((t) => ({ label: t.label, brier: round(t.brier, 4), kept: t.kept })),
+      base_loo: round(oddsModel.base_loo, 4),
+      base_fold: round(oddsModel.base_fold, 4),
+      loo: round(oddsModel.loo, 4),
+      fold: round(oddsModel.fold, 4),
+      factors: oddsModel.factors,
+      kept_labels: FACTORS.filter((f) => oddsModel.factors.includes(f.key)).map((f) => f.label),
+      trials: oddsModel.trials.map((t) => ({ key: t.key, label: t.label, kept: t.kept, loo_before: round(t.loo_before, 4), loo_after: round(t.loo_after, 4), fold_before: round(t.fold_before, 4), fold_after: round(t.fold_after, 4) })),
       settings: ODDS,
     },
     farm: FARM,

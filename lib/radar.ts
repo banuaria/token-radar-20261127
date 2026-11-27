@@ -103,7 +103,7 @@ export function buildRadar(snapshot: Snapshot) {
   const coverage = splitCoverage(byListing);
 
   // 3. Launch odds from the peers' record, scored against the base rate.
-  const universe: Peer[] = snapshot.protocols.map((p) => ({ slug: p.slug, category: p.category ?? 'Uncategorised', ln_tvl: Math.log(p.tvl_usd), years: years(p), token: recordsToken(p) }));
+  const universe: Peer[] = snapshot.protocols.map((p) => ({ slug: p.slug, category: p.category ?? 'Uncategorised', ln_tvl: Math.log(p.tvl_usd), years: years(p), growth: feat(p).growth, token: recordsToken(p) }));
   const peerBySlug = new Map(universe.map((u) => [u.slug, u]));
   const oddsModel = selectOdds(universe);
 
@@ -253,6 +253,7 @@ export function buildRadar(snapshot: Snapshot) {
       settings: ODDS,
     },
     farm: FARM,
+    board_rows: board.length, // the row count written to board.json, for the page's self-check
     total_implied_usd: scored.reduce((sum, r) => sum + r.implied_value_usd, 0),
     rows: scored,
     priced,

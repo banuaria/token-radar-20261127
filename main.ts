@@ -59,6 +59,25 @@ function copyFiles(from: string, to: string): string[] {
   return copied;
 }
 
+/**
+ * The gate's dashboard rules, checked here first: plain file names, an index.html with a .css and a .js,
+ * no http(s) address anywhere in the source, and all of it small enough for the judge to read whole.
+ */
+function dashboardIssue(dir: string, textCap: number): string | null {
+  const names = existsSync(dir) ? readdirSync(dir).sort() : [];
+  if (!names.includes('index.html') || !names.some((n) => n.endsWith('.css')) || !names.some((n) => n.endsWith('.js'))) return 'dashboard/ needs index.html, a .css and a .js file';
+  let bytes = 0;
+  for (const name of names) {
+    if (!/^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/.test(name)) return `dashboard/${name}: a name is letters, digits and . _ -`;
+    const text = readFileSync(join(dir, name), 'utf8');
+    bytes += Buffer.byteLength(text);
+    if (/https?:\/\//.test(text)) return `dashboard/${name} names a network address`;
+  }
+  return bytes > textCap - 4096 ? `dashboard source is ${bytes} bytes: the judge would read it cut` : null;
+}
+
+const pageIssue = dashboardIssue(join(here, 'dashboard'), 65536);
+if (pageIssue !== null) fail(pageIssue);
 const pages = copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
 const shots = copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
 
@@ -71,7 +90,9 @@ const lines = [
   `held-out typical miss (mean abs log): leave-one-out ${m.loo_miss} (${factor(m.loo_miss)}), walk-forward ${m.wf_miss} (${factor(m.wf_miss)}) on ${m.wf_tested}; base-only ${m.loo_base} / ${m.wf_base}`,
   `ranges: P25-P75 held ${(m.coverage.inner * 100).toFixed(0)}%, P10-P90 held ${(m.coverage.outer * 100).toFixed(0)}% of ${m.coverage.n} comparables on the half they were not built from`,
   `launch odds (${radar.odds.recipe}): held-out Brier ${radar.odds.brier} against ${radar.odds.base_brier} for the base rate ${radar.odds.base_rate}`,
+  ...radar.odds.trials.map((t) => `  ${t.kept ? 'kept    ' : 'not kept'} odds peers by ${t.label}: Brier ${t.brier}`),
   `board: ${board.length} rows, total implied value $${radar.total_implied_usd.toLocaleString('en-US')}`,
+  `farm verdicts at $${radar.farm.deposit_usd} and a ${radar.farm.drop_share * 100}% drop share: ${['FARM', 'MARGINAL', 'SKIP'].map((v) => `${board.filter((r) => r.verdict === v).length} ${v}`).join(', ')}`,
 ];
 process.stdout.write(`token radar: ${lines.join('\ntoken radar: ')}\n`);
 

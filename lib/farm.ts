@@ -200,7 +200,10 @@ export function buildPlan(p: PlanInput): Plan {
   const book = PLAYS[play];
   const chain = p.chains[0] ?? 'its main chain';
   const fam = familyOf(chain);
-  const second = p.chains.length > 1 ? p.chains[1]! : null;
+  // The second deployment is the cheapest of the protocol's other chains to repeat the action on,
+  // not simply the next one listed: a blind second leg on Ethereum cost more than the modelled drop.
+  const legCost = (c: string): number => familyOf(c).fund_usd + (book.enter_txs + 1) * familyOf(c).tx_usd;
+  const second = p.chains.slice(1).reduce<string | null>((best, c) => (best === null || legCost(c) < legCost(best) ? c : best), null);
   const steps: PlanStep[] = [];
   let fixed = 0;
   let minutes = 0;
@@ -230,8 +233,8 @@ export function buildPlan(p: PlanInput): Plan {
     const fam2 = familyOf(second);
     const part = D * 0.3;
     add(
-      `Second chain: ${p.name} counts TVL on ${p.chains.length} chains. Move 30% (${money(part)}) to ${second} (${fam2.wallet}; accept a bridge quote only under 0.1%) and repeat the same action there, so the address appears on both deployments.`,
-      fix(fam2.fund_usd + (book.enter_txs + 1) * fam2.tx_usd),
+      `Second chain: ${p.name} counts TVL on ${p.chains.length} chains, and ${second} is the cheapest of the others to transact on ($${fam2.tx_usd.toFixed(2)} a transaction). Move 30% (${money(part)}) there (${fam2.wallet}; accept a bridge quote only under 0.1%) and repeat the same action, so the address appears on two deployments.`,
+      fix(legCost(second)),
       fam2.fund_min + 10,
     );
   }

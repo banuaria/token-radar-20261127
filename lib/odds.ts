@@ -7,6 +7,7 @@ export interface Peer {
   category: string;
   ln_tvl: number;
   years: number;
+  growth: number; // 7-day TVL change as a fraction, clamped to +-0.5, 0 when unreported
   token: boolean;
 }
 
@@ -16,17 +17,19 @@ export interface OddsRecipe {
   category: boolean;
   size: boolean;
   age: boolean;
+  growth: boolean;
 }
 
 /** Tried in this order; each must beat the one kept before it on the held-out Brier score. */
 export const RECIPES: OddsRecipe[] = [
-  { key: 'category', label: 'Same category', category: true, size: false, age: false },
-  { key: 'size', label: 'Category + similar TVL', category: true, size: true, age: false },
-  { key: 'age', label: 'Category + TVL + years listed', category: true, size: true, age: true },
+  { key: 'category', label: 'Same category', category: true, size: false, age: false, growth: false },
+  { key: 'size', label: 'Category + similar TVL', category: true, size: true, age: false, growth: false },
+  { key: 'age', label: 'Category + TVL + years listed', category: true, size: true, age: true, growth: false },
+  { key: 'growth', label: 'Category + TVL + years + 7-day growth', category: true, size: true, age: true, growth: true },
 ];
 
 /** My choices, stated: kernel widths, the weight of an out-of-category peer, and the prior's weight. */
-export const ODDS = { other_category_weight: 0.06, size_width: 1.2, age_width: 1.0, prior_peers: 4, floor: 0.05, ceiling: 0.95 };
+export const ODDS = { other_category_weight: 0.06, size_width: 1.2, age_width: 1.0, growth_width: 0.1, prior_peers: 4, floor: 0.05, ceiling: 0.95 };
 
 export interface OddsEstimate {
   odds: number;
@@ -44,6 +47,7 @@ export function peerOdds(target: Peer, universe: Peer[], recipe: OddsRecipe | nu
     let w = recipe.category ? (p.category === target.category ? 1 : ODDS.other_category_weight) : 1;
     if (recipe.size) w *= Math.exp(-0.5 * ((p.ln_tvl - target.ln_tvl) / ODDS.size_width) ** 2);
     if (recipe.age) w *= Math.exp(-0.5 * ((p.years - target.years) / ODDS.age_width) ** 2);
+    if (recipe.growth) w *= Math.exp(-0.5 * ((p.growth - target.growth) / ODDS.growth_width) ** 2);
     weight += w;
     if (p.token) hits += w;
   }

@@ -258,12 +258,12 @@ export function buildRadar(snapshot: Snapshot) {
     protocols: snapshot.protocols.length,
     watchlist: snapshot.watchlist,
     accounting: [
-      { key: 'watchlist', label: 'Ranked: watchlist', n: count('watchlist'), ranked: true, reason: 'No token recorded, TVL at or above the $50M floor.' },
-      { key: 'off_list', label: 'Ranked: off-list', n: count('off_list'), ranked: true, reason: 'No token recorded, above the floor, left off the list by the house (a parent protocol on record).' },
-      { key: 'below_floor', label: 'Ranked: below the floor', n: count('below_floor'), ranked: true, reason: 'No token recorded, TVL $5M to $50M: the early ones.' },
-      { key: 'priced', label: 'Token trades: priced', n: count('priced'), ranked: false, reason: `Records a token with a market cap of $${USABLE_CAP_USD / 1e6}M or more: the comparables the multiple is fitted on.` },
-      { key: 'no_cap', label: 'Token, no usable cap', n: count('no_cap'), ranked: false, reason: 'Records a token but no market cap, or one under $1M: counted in the launch odds, not in the fit.' },
-      { key: 'set_aside', label: 'Set aside', n: count('set_aside'), ranked: false, reason: 'No token recorded but a bridge, liquid staking, exchange, versioned, wrapped or staked product: not a launch of its own.' },
+      { key: 'watchlist', short: 'Watchlist', label: 'Ranked: watchlist', n: count('watchlist'), ranked: true, reason: 'No token recorded, TVL at or above the $50M floor.' },
+      { key: 'off_list', short: 'Off-list', label: 'Ranked: off-list', n: count('off_list'), ranked: true, reason: 'No token recorded, above the floor, left off the list by the house (a parent protocol on record).' },
+      { key: 'below_floor', short: 'Below floor', label: 'Ranked: below the floor', n: count('below_floor'), ranked: true, reason: 'No token recorded, TVL $5M to $50M: the early ones.' },
+      { key: 'priced', short: 'Token priced', label: 'Token trades: priced', n: count('priced'), ranked: false, reason: `Records a token with a market cap of $${USABLE_CAP_USD / 1e6}M or more: the comparables the multiple is fitted on.` },
+      { key: 'no_cap', short: 'Token, no cap', label: 'Token, no usable cap', n: count('no_cap'), ranked: false, reason: 'Records a token but no market cap, or one under $1M: counted in the launch odds, not in the fit.' },
+      { key: 'set_aside', short: 'Set aside', label: 'Set aside', n: count('set_aside'), ranked: false, reason: 'No token recorded but a bridge, liquid staking, exchange, versioned, wrapped or staked product: not a launch of its own.' },
     ],
     set_aside_reasons: Object.keys(asideReasons).sort().map((k) => ({ reason: k, n: asideReasons[k]! })),
     model: {

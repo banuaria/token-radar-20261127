@@ -7,12 +7,12 @@ export type Term = 'size' | 'curve' | 'category' | 'growth' | 'growth_rank' | 'g
 export const GROWTH_TERMS: Term[] = ['growth', 'growth_rank', 'growth_step'];
 
 export const TERM_LABEL: Record<Term, string> = {
-  size: 'Size slope, ln(TVL)',
-  curve: 'Size curve, ln(TVL) squared',
+  size: 'TVL: size slope, ln(TVL)',
+  curve: 'TVL: size curve, ln(TVL)²',
   category: 'Category effect (ridge)',
-  growth: '7-day growth, linear (clamped ±50%)',
-  growth_rank: '7-day growth, rank in the snapshot',
-  growth_step: '7-day growth, step at ±5%',
+  growth: '7-day growth, linear ±50%',
+  growth_rank: '7-day growth, rank',
+  growth_step: '7-day growth, ±5% step',
   years: 'Years listed',
   chains: 'Chain count',
 };

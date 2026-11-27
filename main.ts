@@ -1,0 +1,81 @@
+// Token launch radar, entry for make.fun's token-radar-01 (Node 22+, standard library only).
+//
+// Reads the sealed snapshot (/input/snapshot.json, or --input <file|dir>), fits a market-cap/TVL multiple
+// on the protocols whose token already trades, tests every term of that fit out of sample, estimates
+// launch odds from the peers' record, and ranks every pre-token protocol by
+//     implied value = TVL x fitted multiple x launch odds.
+// Writes board.json and data.js to the output directory (MAKEFUN_OUTPUT_DIR, default /output), copies
+// dashboard/ and screenshots/ beside them and writes dossier.json last.
+// No network, no clock, no randomness: two runs write the same bytes.
+//
+//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <kit>/input/snapshot.json
+
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseSnapshot } from './lib/snapshot.ts';
+import { accountingIssue, boardIssue, buildRadar, dataScript } from './lib/radar.ts';
+import { buildDossier } from './vendor/makefun-board.ts';
+
+const here = fileURLToPath(new URL('.', import.meta.url));
+
+function arg(name: string, fallback: string): string {
+  const at = process.argv.indexOf(`--${name}`);
+  if (at >= 0 && at + 1 < process.argv.length) return process.argv[at + 1]!;
+  const joined = process.argv.find((a) => a.startsWith(`--${name}=`));
+  return joined === undefined ? fallback : joined.slice(name.length + 3);
+}
+
+function fail(message: string, code = 1): never {
+  process.stderr.write(`token radar: ${message}\n`);
+  process.exit(code);
+}
+
+const inputArg = arg('input', '/input');
+const inputFile = inputArg.endsWith('.json') ? inputArg : join(inputArg, 'snapshot.json');
+if (!existsSync(inputFile)) fail(`no snapshot at ${inputFile}: pass --input <snapshot.json|directory>`, 2);
+const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
+
+const snapshot = parseSnapshot(readFileSync(inputFile, 'utf8'));
+const { board, radar } = buildRadar(snapshot);
+const issue = boardIssue(board, snapshot) ?? accountingIssue(radar);
+if (issue !== null) fail(`the model wrote a board the gate would refuse: ${issue}`);
+
+mkdirSync(out, { recursive: true });
+writeFileSync(join(out, 'board.json'), `${JSON.stringify({ model: radar.version, as_of: radar.as_of, rows: board })}\n`);
+writeFileSync(join(out, 'data.js'), dataScript(radar));
+
+/** Copy a directory's regular files, in name order, skipping dot files. */
+function copyFiles(from: string, to: string): string[] {
+  if (!existsSync(from)) return [];
+  mkdirSync(to, { recursive: true });
+  const copied: string[] = [];
+  for (const name of readdirSync(from).sort()) {
+    const path = join(from, name);
+    if (name.startsWith('.') || !statSync(path).isFile()) continue;
+    copyFileSync(path, join(to, name));
+    copied.push(name);
+  }
+  return copied;
+}
+
+const pages = copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
+const shots = copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
+
+const m = radar.model;
+const factor = (logMiss: number): string => `x${Math.exp(logMiss).toFixed(2)}`;
+const lines = [
+  `${radar.protocols} protocols: ${radar.accounting.map((g) => `${g.n} ${g.label}`).join(', ')}`,
+  `multiple fitted on ${m.comparables} priced comparables; kept terms: base${m.terms.map((t) => ` + ${t}`).join('')}${m.terms.includes('category') ? ` (ridge ${m.lambda})` : ''}`,
+  ...m.trials.map((t) => `  ${t.kept ? 'kept    ' : 'not kept'} ${t.label}: leave-one-out ${t.loo_before} -> ${t.loo_after}, walk-forward ${t.wf_before} -> ${t.wf_after}`),
+  `held-out typical miss (mean abs log): leave-one-out ${m.loo_miss} (${factor(m.loo_miss)}), walk-forward ${m.wf_miss} (${factor(m.wf_miss)}) on ${m.wf_tested}; base-only ${m.loo_base} / ${m.wf_base}`,
+  `ranges: P25-P75 held ${(m.coverage.inner * 100).toFixed(0)}%, P10-P90 held ${(m.coverage.outer * 100).toFixed(0)}% of ${m.coverage.n} comparables on the half they were not built from`,
+  `launch odds (${radar.odds.recipe}): held-out Brier ${radar.odds.brier} against ${radar.odds.base_brier} for the base rate ${radar.odds.base_rate}`,
+  `board: ${board.length} rows, total implied value $${radar.total_implied_usd.toLocaleString('en-US')}`,
+];
+process.stdout.write(`token radar: ${lines.join('\ntoken radar: ')}\n`);
+
+if (shots.length < 3) fail(`screenshots/ holds ${shots.length} image(s): the dossier needs 3, so board.json and data.js are written and dossier.json is not`);
+// The dossier goes last: the scorer rebuilds it from this directory and compares bytes.
+writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: 65536 }));
+process.stdout.write(`token radar: wrote board.json, data.js, dashboard/ (${pages.length} files), screenshots/ (${shots.length}) and dossier.json to ${out}\n`);

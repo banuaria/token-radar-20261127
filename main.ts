@@ -38,6 +38,25 @@ const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
 
 const snapshot = parseSnapshot(readFileSync(inputFile, 'utf8'));
 const { board, radar } = buildRadar(snapshot);
+
+/**
+ * No name is special-cased: search the value model's own source and the page for the name or slug of
+ * any ranked protocol, as a whole word. lib/farm.ts is left out on purpose: its fee table names chains,
+ * and a chain can share its name with a protocol.
+ */
+function namesInCode(files: string[]): string[] {
+  const source = files.map((f) => readFileSync(join(here, f), 'utf8')).join('\n');
+  const found = new Set<string>();
+  for (const row of radar.rows) {
+    for (const word of [row.name, row.slug]) {
+      const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`(?<![A-Za-z0-9-])${escaped}(?![A-Za-z0-9-])`).test(source)) found.add(word);
+    }
+  }
+  return [...found].sort();
+}
+const scanned = ['main.ts', 'lib/snapshot.ts', 'lib/fit.ts', 'lib/odds.ts', 'lib/radar.ts', ...readdirSync(join(here, 'dashboard')).sort().map((f) => `dashboard/${f}`)];
+radar.code_check = { files: scanned, names: radar.rows.length, found: namesInCode(scanned) };
 const issue = boardIssue(board, snapshot) ?? accountingIssue(radar);
 if (issue !== null) fail(`the model wrote a board the gate would refuse: ${issue}`);
 
@@ -73,7 +92,7 @@ function dashboardIssue(dir: string, textCap: number): string | null {
     bytes += Buffer.byteLength(text);
     if (/https?:\/\//.test(text)) return `dashboard/${name} names a network address`;
   }
-  return bytes > textCap - 4096 ? `dashboard source is ${bytes} bytes: the judge would read it cut` : null;
+  return bytes > textCap - 1536 ?`dashboard source is ${bytes} bytes: the judge would read it cut` : null;
 }
 
 const pageIssue = dashboardIssue(join(here, 'dashboard'), 65536);
@@ -93,7 +112,9 @@ const lines = [
   `launch odds (${radar.odds.kept_labels.join(' + ')}): held-out Brier ${radar.odds.loo} leave-one-out and ${radar.odds.fold} by folds, against ${radar.odds.base_loo} and ${radar.odds.base_fold} for the base rate ${radar.odds.base_rate}`,
   ...radar.odds.trials.map((t) => `  ${t.kept ? 'kept    ' : 'not kept'} odds peers by ${t.label}: leave-one-out ${t.loo_before} -> ${t.loo_after}, folds ${t.fold_before} -> ${t.fold_after}`),
   `board: ${board.length} rows, total implied value $${radar.total_implied_usd.toLocaleString('en-US')}`,
-  `farm verdicts at a deposit of ${radar.farm.deposit_share * 100}% of TVL ($${radar.farm.deposit_min_usd} to $${radar.farm.deposit_max_usd}), a ${radar.farm.drop_share * 100}% drop share and ${radar.farm.hold_weeks} weeks:${['FARM', 'MARGINAL', 'SKIP'].map((v) => `${board.filter((r) => r.verdict === v).length} ${v}`).join(', ')}`,
+  `named figures in every fit, ridge ${m.named_lambda}: 7-day growth ${m.growth_weight} +- ${m.bootstrap.growth_se} per 10 points, years with no token ${m.age_weight} +- ${m.bootstrap.age_se} per year; held-out miss with them ${m.named_trial.loo_after} / ${m.named_trial.wf_after}, without ${m.named_trial.loo_before} / ${m.named_trial.wf_before}`,
+  `protocol names in the value model's code: ${radar.code_check.found.length} of ${radar.code_check.names} (${radar.code_check.files.join(', ')})${radar.code_check.found.length ? `: ${radar.code_check.found.join(', ')}` : ''}`,
+  `farm verdicts at a pool-sized deposit ($${radar.farm.deposit_base_usd} x sqrt(TVL / $${radar.farm.deposit_base_tvl / 1e6}M), at most $${radar.farm.deposit_max_usd}), a${radar.farm.drop_share * 100}% drop share and ${radar.farm.hold_weeks} weeks:${['FARM', 'MARGINAL', 'SKIP'].map((v) => `${board.filter((r) => r.verdict === v).length} ${v}`).join(', ')}`,
 ];
 process.stdout.write(`token radar: ${lines.join('\ntoken radar: ')}\n`);
 

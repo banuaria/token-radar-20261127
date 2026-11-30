@@ -2,7 +2,7 @@
 // plus everything the dashboard shows, so the page and board.json carry the same numbers.
 
 import { type Group, type Protocol, type Snapshot, USABLE_CAP_USD, daysBetween, earliestListing, placeProtocol, recordsToken } from './snapshot.ts';
-import { type Bands, type Comparable, type Features, bandsFrom, BOOTSTRAP, bootstrapFits, contributions, featuresOf, fitMultiple, GROWTH_TERMS, leaveOneOut, medianMiss, predictLn, quantile, REFERENCE, selectTerms, splitCoverage, standardError, typicalMiss, walkForward, WALK_FORWARD_SEED } from './fit.ts';
+import { type Bands, type Comparable, type Features, bandsFrom, BOOTSTRAP, bootstrapFits, featuresOf, fitMultiple, leaveOneOut, medianMiss, predictLn, quantile, REFERENCE, selectTerms, splitCoverage, standardError, typicalMiss, walkForward, WALK_FORWARD_SEED } from './fit.ts';
 import { type Peer, FACTORS, ODDS, peerOdds, selectOdds } from './odds.ts';
 import { type Economics, type PlanStep, buildPlan, FAMILIES, familyKey, FARM, farmEconomics } from './farm.ts';
 
@@ -22,15 +22,18 @@ export interface RadarRow {
   tier: 'watchlist' | 'below_floor' | 'off_list';
   tvl_usd: number;
   change_7d: number | null;
-  years_listed: number;
+  years_listed: number; // to 4 places: the value every age calculation uses
   dated: boolean;
-  /** ln(multiple) term by term, rounded; the page re-adds them. */
+  peer: number; // this protocol's index in the peer table, so the odds never count it
+  /** ln of each factor, rounded to 6 places; the page re-derives each from TVL, the 7-day change and the years. */
   ln_base: number;
   ln_size: number;
   ln_category: number;
-  ln_growth: number; // zero unless a growth term passed both held-out tests
-  multiple: number;
-  odds: number;
+  ln_growth: number;
+  ln_age: number; // the fitted years term of the multiple plus ln(odds with age / odds without)
+  multiple: number; // base x size x category x growth x the years term
+  peer_odds: number; // odds from peers of its category and size, before age
+  odds: number; // launch odds with age: peer_odds x the age lift
   odds_peers: number;
   odds_peers_with_token: number;
   implied_value_usd: number;
@@ -83,21 +86,49 @@ export interface BoardRow {
   launch_odds: number;
   implied_p25_usd: number;
   implied_p75_usd: number;
+  size_factor: number;
+  category_factor: number;
+  growth_factor: number;
+  age_factor: number;
+  peer_odds: number;
   rank_p5: number;
   rank_p95: number;
   plan_deposit_usd: number;
   verdict: string;
 }
 
-/** The value of one row. dashboard/radar.js impliedFromTerms() is the same line. */
-export function impliedValue(tvl: number, lnBase: number, lnSize: number, lnCategory: number, lnGrowth: number, odds: number): number {
-  return Math.max(1, Math.round(tvl * Math.exp(lnBase + lnSize + lnCategory + lnGrowth) * odds));
+/** The fitted weights, rounded to 6 places. Rows are valued from these exact numbers, and so is the page. */
+export interface Weights {
+  base: number; // ln of the base multiple at $100M TVL
+  size: number; // per ln(TVL / $100M)
+  growth: number; // per 10 points of 7-day TVL change
+  years: number; // per year listed with no token, from 2 years
+  category: Record<string, number>;
+}
+
+const r6 = (n: number): number => Math.round(n * 1e6) / 1e6;
+
+/** Size factor from TVL: exp(size weight x ln(TVL / $100M)). */
+export const lnSizeFactor = (w: Weights, tvl: number): number => r6(w.size * Math.log(tvl / REFERENCE.tvl_usd));
+/** Growth factor from the 7-day change (clamped to +-50%, none reported counts as 0). */
+export const lnGrowthFactor = (w: Weights, change7d: number | null): number =>
+  r6(w.growth * Math.max(-REFERENCE.growth_clamp, Math.min(REFERENCE.growth_clamp, (change7d ?? 0) / 100)) * 10);
+/** The multiple's share of the age factor: exp(years weight x (years with no token - 2)), years capped at 5.5. */
+export const lnYearsFactor = (w: Weights, years: number): number => r6(w.years * (Math.min(REFERENCE.years_cap, years) - REFERENCE.years));
+
+/**
+ * implied value = TVL x base x size factor x category factor x growth factor x age factor x peer odds.
+ * The arguments are the ln of each factor (6 places) and the peer odds (4 places); dashboard/radar.js
+ * impliedValue() re-derives the same number from TVL, the 7-day change and the years alone.
+ */
+export function impliedValue(tvl: number, lnBase: number, lnSize: number, lnCategory: number, lnGrowth: number, lnAge: number, peerOddsValue: number): number {
+  return Math.max(1, Math.round(tvl * Math.exp(lnBase + lnSize + lnCategory + lnGrowth + lnAge) * peerOddsValue));
 }
 
 export function buildRadar(snapshot: Snapshot) {
   const watch = new Set(snapshot.watchlist);
   const first = earliestListing(snapshot);
-  const years = (p: Protocol): number => daysBetween(p.listed_at ?? first, snapshot.as_of) / 365.25;
+  const years = (p: Protocol): number => round(daysBetween(p.listed_at ?? first, snapshot.as_of) / 365.25, 4);
   const sortedChanges = snapshot.protocols.map((p) => p.change_7d).filter((c): c is number => c !== null).sort((a, b) => a - b);
   const feat = (p: Protocol): Features => featuresOf(p.tvl_usd, p.category, p.change_7d, years(p), p.chains.length, sortedChanges);
 
@@ -109,9 +140,11 @@ export function buildRadar(snapshot: Snapshot) {
   const pricedProtocols = groupOf('priced');
   const comps: Comparable[] = pricedProtocols.map((p) => ({ slug: p.slug, y: Math.log(p.mcap_usd! / p.tvl_usd), listed: p.listed_at ?? first, ...feat(p) }));
   const selection = selectTerms(comps);
-  const fit = fitMultiple(comps, selection.terms, selection.lambda);
-  const loo = leaveOneOut(comps, selection.terms, selection.lambda);
-  const wf = walkForward(comps, selection.terms, selection.lambda);
+  const fit = fitMultiple(comps, selection.terms, selection.lambda, selection.named);
+  if (fit.curve !== 0 || fit.chains !== 0) throw new Error('radar: a structural term was kept that the row formula does not carry');
+  const weights: Weights = { base: r6(fit.base), size: r6(fit.size), growth: r6(fit.growth), years: r6(fit.years), category: Object.fromEntries(Object.keys(fit.category).sort().map((k) => [k, r6(fit.category[k]!)])) };
+  const loo = leaveOneOut(comps, selection.terms, selection.lambda, selection.named);
+  const wf = walkForward(comps, selection.terms, selection.lambda, selection.named);
   const wfBySlug = new Map(wf.map((r) => [r.slug, r.residual]));
   const bands: Bands = bandsFrom(loo);
   const byListing = comps.map((c, i) => ({ listed: c.listed, slug: c.slug, residual: loo[i]! })).sort((a, b) => (a.listed < b.listed ? -1 : a.listed > b.listed ? 1 : a.slug < b.slug ? -1 : 1));
@@ -120,10 +153,13 @@ export function buildRadar(snapshot: Snapshot) {
   // 3. Launch odds from the peers' record, scored against the base rate.
   const universe: Peer[] = snapshot.protocols.map((p) => {
     const f = feat(p);
-    return { slug: p.slug, category: f.category, ln_tvl: Math.log(p.tvl_usd), years: years(p), growth: f.growth, growth_rank: f.growth_rank, growth_step: f.growth_step, token: recordsToken(p) };
+    return { slug: p.slug, category: f.category, ln_tvl: r6(Math.log(p.tvl_usd)), years: years(p), growth: f.growth, growth_rank: f.growth_rank, growth_step: f.growth_step, token: recordsToken(p) };
   });
-  const peerBySlug = new Map(universe.map((u) => [u.slug, u]));
+  const peerIndex = new Map(universe.map((u, i) => [u.slug, i]));
   const oddsModel = selectOdds(universe);
+  // The odds split in two so age shows as its own factor: peers of the same category and size first,
+  // then the lift from weighting those peers by years listed as well.
+  const beforeAge = oddsModel.factors.filter((f) => f !== 'age');
 
   const priced: PricedRow[] = pricedProtocols.map((p, i) => {
     const real = Math.log(p.mcap_usd! / p.tvl_usd);
@@ -149,16 +185,20 @@ export function buildRadar(snapshot: Snapshot) {
   const rankable = placed.filter((x) => x.group === 'watchlist' || x.group === 'below_floor' || x.group === 'off_list');
   const scored = rankable.map(({ p, group }) => {
     const f = feat(p);
-    const k = contributions(fit, f);
-    const lnBase = round(k.base + k.other, 6);
-    const lnSize = round(k.size, 6);
-    const lnCategory = round(k.category, 6);
-    const lnGrowth = round(k.growth, 6);
-    const lnMultiple = lnBase + lnSize + lnCategory + lnGrowth;
-    const o = peerOdds(peerBySlug.get(p.slug)!, universe, oddsModel.factors, oddsModel.base_rate);
+    const self = universe[peerIndex.get(p.slug)!]!;
+    const lnBase = weights.base;
+    const lnSize = lnSizeFactor(weights, p.tvl_usd);
+    const lnCategory = weights.category[f.category] ?? 0;
+    const lnGrowth = lnGrowthFactor(weights, p.change_7d);
+    const lnYears = lnYearsFactor(weights, years(p));
+    const o = peerOdds(self, universe, oddsModel.factors, oddsModel.base_rate);
+    const peerOddsValue = round(peerOdds(self, universe, beforeAge, oddsModel.base_rate).odds, 4);
     const odds = round(o.odds, 4);
-    const implied = impliedValue(p.tvl_usd, lnBase, lnSize, lnCategory, lnGrowth, odds);
-    const at = (q: number): number => Math.max(1, Math.round(p.tvl_usd * Math.exp(lnMultiple + q) * odds));
+    const lnAge = r6(lnYears + r6(Math.log(odds / peerOddsValue)));
+    const lnMultiple = lnBase + lnSize + lnCategory + lnGrowth + lnYears;
+    const lnTotal = lnBase + lnSize + lnCategory + lnGrowth + lnAge;
+    const implied = impliedValue(p.tvl_usd, lnBase, lnSize, lnCategory, lnGrowth, lnAge, peerOddsValue);
+    const at = (q: number): number => Math.max(1, Math.round(p.tvl_usd * Math.exp(lnTotal + q) * peerOddsValue));
     const nearest = comps
       .map((c, i) => ({ i, d: (c.category === f.category ? 0 : 2) + Math.abs(c.ln_size - f.ln_size) }))
       .sort((a, b) => a.d - b.d || a.i - b.i)
@@ -175,13 +215,16 @@ export function buildRadar(snapshot: Snapshot) {
       tier: group as RadarRow['tier'],
       tvl_usd: p.tvl_usd,
       change_7d: p.change_7d,
-      years_listed: round(years(p), 2),
+      years_listed: years(p),
       dated: p.listed_at !== null,
+      peer: peerIndex.get(p.slug)!,
       ln_base: lnBase,
       ln_size: lnSize,
       ln_category: lnCategory,
       ln_growth: lnGrowth,
+      ln_age: lnAge,
       multiple: round(Math.exp(lnMultiple), 4),
+      peer_odds: peerOddsValue,
       odds,
       odds_peers: round(o.peers, 1),
       odds_peers_with_token: round(o.with_token, 1),
@@ -211,7 +254,7 @@ export function buildRadar(snapshot: Snapshot) {
 
   // 5. Uncertainty of the fit: refit the kept model on seeded resamples of the comparables, re-rank the
   //    board under each refit (the odds held fixed), and keep each row's 5th to 95th percentile rank.
-  const refits = bootstrapFits(comps, selection.terms, selection.lambda);
+  const refits = bootstrapFits(comps, selection.terms, selection.lambda, selection.named);
   const rowFeatures = new Map(rankable.map(({ p }) => [p.slug, feat(p)]));
   const ranksSeen = scored.map(() => [] as number[]);
   for (const refit of refits) {
@@ -239,6 +282,11 @@ export function buildRadar(snapshot: Snapshot) {
     launch_odds: r.odds,
     implied_p25_usd: r.range.p25,
     implied_p75_usd: r.range.p75,
+    size_factor: round(Math.exp(r.ln_size), 4),
+    category_factor: round(Math.exp(r.ln_category), 4),
+    growth_factor: round(Math.exp(r.ln_growth), 4),
+    age_factor: round(Math.exp(r.ln_age), 4),
+    peer_odds: r.peer_odds,
     rank_p5: r.rank_lo,
     rank_p95: r.rank_hi,
     plan_deposit_usd: r.deposit_usd,
@@ -272,13 +320,18 @@ export function buildRadar(snapshot: Snapshot) {
       reference_tvl_usd: REFERENCE.tvl_usd,
       terms: selection.terms,
       lambda: selection.lambda,
-      base: round(fit.base, 6),
-      base_multiple: round(Math.exp(fit.base), 4),
-      size_slope: round(fit.size, 6),
-      size_curve: round(fit.curve, 6),
-      bootstrap: { refits: BOOTSTRAP.refits, seed: BOOTSTRAP.seed, base_se: se((f) => f.base), size_se: se((f) => f.size) },
-      category_effects: Object.keys(fit.category).sort().map((k) => ({ category: k, effect: round(fit.category[k]!, 4), se: se((f) => f.category[k] ?? 0), n: comps.filter((c) => c.category === k).length })),
-      growth_terms: GROWTH_TERMS,
+      base: weights.base,
+      base_multiple: round(Math.exp(weights.base), 4),
+      size_slope: weights.size,
+      growth_weight: weights.growth, // per 10 points of 7-day change
+      age_weight: weights.years, // per year with no token
+      growth_clamp: REFERENCE.growth_clamp,
+      years_ref: REFERENCE.years,
+      years_cap: REFERENCE.years_cap,
+      named_lambda: selection.named,
+      named_trial: { loo_before: round(selection.named_trial.loo_before, 4), loo_after: round(selection.named_trial.loo_after, 4), wf_before: round(selection.named_trial.wf_before, 4), wf_after: round(selection.named_trial.wf_after, 4) },
+      bootstrap: { refits: BOOTSTRAP.refits, seed: BOOTSTRAP.seed, base_se: se((f) => f.base), size_se: se((f) => f.size), growth_se: se((f) => f.growth), age_se: se((f) => f.years) },
+      category_effects: Object.keys(weights.category).map((k) => ({ category: k, effect: weights.category[k]!, se: se((f) => f.category[k] ?? 0), n: comps.filter((c) => c.category === k).length })),
       clip: [round(fit.clip[0], 3), round(fit.clip[1], 3)],
       trials: selection.trials.map((t) => ({ term: t.term, label: t.label, kept: t.kept, lambda: t.lambda, loo_before: round(t.loo_before, 4), loo_after: round(t.loo_after, 4), wf_before: round(t.wf_before, 4), wf_after: round(t.wf_after, 4) })),
       loo_base: round(selection.loo_base, 4),
@@ -296,6 +349,13 @@ export function buildRadar(snapshot: Snapshot) {
     odds: {
       universe: universe.length,
       base_rate: round(oddsModel.base_rate, 4),
+      prior_rate: oddsModel.base_rate, // unrounded: the prior the page's launchOdds() pulls toward
+      // The peer table, column by column and in snapshot order, so the page can recompute any row's odds.
+      categories: [...new Set(universe.map((u) => u.category))].sort(),
+      peer_category: universe.map((u) => [...new Set(universe.map((x) => x.category))].sort().indexOf(u.category)),
+      peer_ln_tvl: universe.map((u) => u.ln_tvl),
+      peer_years: universe.map((u) => u.years),
+      peer_token: universe.map((u) => (u.token ? 1 : 0)),
       base_loo: round(oddsModel.base_loo, 4),
       base_fold: round(oddsModel.base_fold, 4),
       loo: round(oddsModel.loo, 4),
@@ -306,6 +366,7 @@ export function buildRadar(snapshot: Snapshot) {
       settings: ODDS,
     },
     farm: FARM,
+    code_check: { files: [] as string[], names: 0, found: [] as string[] }, // filled by main.ts namesInCode()
     board_rows: board.length, // the row count written to board.json, for the page's self-check
     total_implied_usd: scored.reduce((sum, r) => sum + r.implied_value_usd, 0),
     rows: scored,

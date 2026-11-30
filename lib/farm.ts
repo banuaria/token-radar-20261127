@@ -200,11 +200,13 @@ const PLAYS: Record<Play, PlayBook> = {
 
 /** The assumptions of the farm economics. All of these are mine, none is in the snapshot. */
 export const FARM = {
-  // Plan size: a small stated share of the protocol's own TVL, never under the minimum or over the maximum.
-  deposit_share: 0.0005, // 0.05% of TVL: small enough that the exit never moves the pool
-  deposit_min_usd: 2000,
-  deposit_max_usd: 25000,
-  deposit_options: [1000, 2500, 5000, 10000, 25000], // the fixed sizes the page offers instead
+  // Plan size follows the pool: $5,000 at $5M of TVL (the smallest pool in the file; a ticket under that
+  // cannot repay five hands-on hours), growing with the square root of TVL, so a pool 100 times larger
+  // takes a ticket 10 times larger and the ticket is never a visible share of the pool.
+  deposit_base_usd: 5000,
+  deposit_base_tvl: 5_000_000,
+  deposit_max_usd: 100000,
+  deposit_options: [1000, 2500, 5000, 10000, 25000], // the flat sizes the page offers instead
   drop_share: 0.1, // share of the implied value handed to farmers pro rata to deposits
   hold_weeks: 26,
   full_credit_weeks: 26, // a deposit held for less earns that fraction of its pro-rata drop; longer earns no more
@@ -217,9 +219,9 @@ export const FARM = {
   test_usd: 25,
 };
 
-/** The default deposit for a protocol: 0.05% of its TVL, to the nearest $100, between $2,000 and $25,000. */
+/** The default deposit for a protocol: $5,000 x sqrt(TVL / $5M), to the nearest $100, at most $100,000. */
 export function planDeposit(tvl: number): number {
-  return Math.max(FARM.deposit_min_usd, Math.min(FARM.deposit_max_usd, Math.round((tvl * FARM.deposit_share) / 100) * 100));
+  return Math.min(FARM.deposit_max_usd, Math.round((FARM.deposit_base_usd * Math.sqrt(tvl / FARM.deposit_base_tvl)) / 100) * 100);
 }
 
 export interface PlanStep {

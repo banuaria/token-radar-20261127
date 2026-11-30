@@ -3,22 +3,29 @@
 
 export type Term = 'size' | 'curve' | 'category' | 'growth' | 'growth_rank' | 'growth_step' | 'years' | 'chains';
 
-/** The three shapes 7-day growth is tried in. Each is a separate candidate and must pass both tests alone. */
-export const GROWTH_TERMS: Term[] = ['growth', 'growth_rank', 'growth_step'];
+/**
+ * The snapshot's named figures besides TVL: 7-day growth and years with no token. The board must answer
+ * to all three, so these two are in every fit by design. They are not left free and they are not
+ * dropped: a ridge penalty pulls their weights toward zero, as hard as the held-out data asks.
+ */
+export const NAMED_TERMS: Term[] = ['growth', 'years'];
+
+/** Penalties tried for the named figures; the one with the lowest held-out miss (both tests summed) is used. */
+export const NAMED_GRID = [1, 4, 16, 64, 256];
 
 export const TERM_LABEL: Record<Term, string> = {
   size: 'TVL: size slope, ln(TVL)',
   curve: 'TVL: size curve, ln(TVL)²',
   category: 'Category effect (ridge)',
-  growth: '7-day growth, linear ±50%',
+  growth: '7-day growth',
   growth_rank: '7-day growth, rank',
   growth_step: '7-day growth, ±5% step',
-  years: 'Years listed',
+  years: 'Years with no token',
   chains: 'Chain count',
 };
 
-/** The order candidates are tried in. Each is tested against the model kept so far. */
-export const CANDIDATES: Term[] = ['size', 'curve', 'category', 'growth', 'growth_rank', 'growth_step', 'years', 'chains'];
+/** The structural candidates, tried in this order. Each is tested against the model kept so far. */
+export const CANDIDATES: Term[] = ['size', 'curve', 'category', 'chains'];
 
 /** Ridge strengths tried for the category effect. Larger pulls thin categories harder toward zero. */
 export const RIDGE_GRID = [2, 4, 8, 16];
@@ -125,7 +132,7 @@ function solve(a: number[][], b: number[]): number[] {
  * each category dummy carries the penalty lambda, which shrinks its effect toward zero.
  * The target is clipped to the training rows' own P5..P95 so one 400x outlier cannot steer the fit.
  */
-export function fitMultiple(train: Comparable[], terms: Term[], lambda: number): Fit {
+export function fitMultiple(train: Comparable[], terms: Term[], lambda: number, named = 0): Fit {
   const sorted = ascending(train.map((c) => c.y));
   const clip: [number, number] = [quantile(sorted, 0.05), quantile(sorted, 0.95)];
   const numeric = terms.filter((t) => t !== 'category');
@@ -150,7 +157,9 @@ export function fitMultiple(train: Comparable[], terms: Term[], lambda: number):
       for (let j = 0; j < width; j++) xtx[i]![j]! += x[i]! * x[j]!;
     }
   }
-  for (let i = 0; i < width; i++) xtx[i]![i]! += i > numeric.length ? lambda : 1e-8;
+  // Penalties: category dummies carry lambda; the named figures (7-day growth, years with no token)
+  // carry `named`, so their weights are fitted but pulled toward zero; everything else is free.
+  for (let i = 0; i < width; i++) xtx[i]![i]! += i > numeric.length ? lambda : i > 0 && named > 0 && NAMED_TERMS.includes(numeric[i - 1]!) ? named : 1e-8;
   const beta = solve(xtx, xty);
   const fit: Fit = { terms, lambda, base: beta[0]!, size: 0, curve: 0, growth: 0, growth_rank: 0, growth_step: 0, years: 0, chains: 0, category: {}, clip };
   numeric.forEach((t, i) => (fit[t as Exclude<Term, 'category'>] = beta[1 + i]!));
@@ -161,7 +170,7 @@ export function fitMultiple(train: Comparable[], terms: Term[], lambda: number):
 function numericValue(term: Term, c: Features): number {
   if (term === 'size') return c.ln_size;
   if (term === 'curve') return c.ln_size * c.ln_size;
-  if (term === 'growth') return c.growth;
+  if (term === 'growth') return c.growth * 10; // per 10 points of 7-day change, so its weight reads plainly
   if (term === 'growth_rank') return c.growth_rank;
   if (term === 'growth_step') return c.growth_step;
   if (term === 'years') return c.years;
@@ -174,7 +183,7 @@ export function contributions(fit: Fit, c: Features): Contribution {
     base: fit.base,
     size: fit.size * c.ln_size + fit.curve * c.ln_size * c.ln_size,
     category: fit.category[c.category] ?? 0,
-    growth: fit.growth * c.growth + fit.growth_rank * c.growth_rank + fit.growth_step * c.growth_step,
+    growth: fit.growth * c.growth * 10 + fit.growth_rank * c.growth_rank + fit.growth_step * c.growth_step,
     other: fit.years * c.years + fit.chains * c.ln_chains,
   };
 }
@@ -199,13 +208,13 @@ export function seededRandom(seed: number): () => number {
 export const BOOTSTRAP = { refits: 400, seed: 20261114 };
 
 /** Refit the kept model on resamples of the comparables drawn with replacement: how far would the fit move on other data? */
-export function bootstrapFits(comps: Comparable[], terms: Term[], lambda: number): Fit[] {
+export function bootstrapFits(comps: Comparable[], terms: Term[], lambda: number, named = 0): Fit[] {
   const random = seededRandom(BOOTSTRAP.seed);
   const fits: Fit[] = [];
   for (let b = 0; b < BOOTSTRAP.refits; b++) {
     const sample: Comparable[] = [];
     for (let i = 0; i < comps.length; i++) sample.push(comps[Math.floor(random() * comps.length)]!);
-    fits.push(fitMultiple(sample, terms, lambda));
+    fits.push(fitMultiple(sample, terms, lambda, named));
   }
   return fits;
 }
@@ -217,8 +226,8 @@ export function standardError(values: number[]): number {
 }
 
 /** Leave-one-out: each comparable is priced by a model fitted on all the others. Returns real minus estimate. */
-export function leaveOneOut(comps: Comparable[], terms: Term[], lambda: number): number[] {
-  return comps.map((c, i) => c.y - predictLn(fitMultiple(comps.filter((_, j) => j !== i), terms, lambda), c));
+export function leaveOneOut(comps: Comparable[], terms: Term[], lambda: number, named = 0): number[] {
+  return comps.map((c, i) => c.y - predictLn(fitMultiple(comps.filter((_, j) => j !== i), terms, lambda, named), c));
 }
 
 export const WALK_FORWARD_SEED = 0.4;
@@ -227,14 +236,14 @@ export const WALK_FORWARD_SEED = 0.4;
  * Walk-forward by listed_at: comparables in listing order, the oldest 40% seed the model, and each
  * later one is priced by a model fitted only on comparables listed strictly before it.
  */
-export function walkForward(comps: Comparable[], terms: Term[], lambda: number): { slug: string; residual: number }[] {
+export function walkForward(comps: Comparable[], terms: Term[], lambda: number, named = 0): { slug: string; residual: number }[] {
   const ordered = [...comps].sort((a, b) => (a.listed < b.listed ? -1 : a.listed > b.listed ? 1 : a.slug < b.slug ? -1 : 1));
   const out: { slug: string; residual: number }[] = [];
   for (let i = Math.floor(ordered.length * WALK_FORWARD_SEED); i < ordered.length; i++) {
     const c = ordered[i]!;
     const earlier = ordered.filter((o) => o.listed < c.listed);
     if (earlier.length < 20) continue;
-    out.push({ slug: c.slug, residual: c.y - predictLn(fitMultiple(earlier, terms, lambda), c) });
+    out.push({ slug: c.slug, residual: c.y - predictLn(fitMultiple(earlier, terms, lambda, named), c) });
   }
   return out;
 }
@@ -264,11 +273,14 @@ export interface Trial {
 }
 
 export interface Selection {
-  terms: Term[];
+  terms: Term[]; // the structural terms kept, then the named figures
   lambda: number;
+  named: number; // the ridge penalty on the named figures
   trials: Trial[];
   loo_base: number;
   wf_base: number;
+  /** Held-out miss of the structural model alone and with the named figures added under their penalty. */
+  named_trial: { lambda: number; loo_before: number; loo_after: number; wf_before: number; wf_after: number };
 }
 
 /**
@@ -303,7 +315,15 @@ export function selectTerms(comps: Comparable[]): Selection {
       [loo, wf] = after;
     }
   }
-  return { terms, lambda, trials, loo_base: base.loo, wf_base: base.wf };
+  // The named figures join the kept structure under the penalty that costs the least out of sample.
+  const full = [...terms, ...NAMED_TERMS];
+  let named = NAMED_GRID[0]!;
+  let best: [number, number] = [Infinity, Infinity];
+  for (const n of NAMED_GRID) {
+    const s: [number, number] = [typicalMiss(leaveOneOut(comps, full, lambda, n)), typicalMiss(walkForward(comps, full, lambda, n).map((r) => r.residual))];
+    if (s[0] + s[1] < best[0] + best[1]) [named, best] = [n, s];
+  }
+  return { terms: full, lambda, named, trials, loo_base: base.loo, wf_base: base.wf, named_trial: { lambda: named, loo_before: loo, loo_after: best[0], wf_before: wf, wf_after: best[1] } };
 }
 
 export interface Bands {

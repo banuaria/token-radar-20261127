@@ -213,7 +213,7 @@
   var FACTORS = [['size', 'Size', 'sizeFactor(TVL)'], ['category', 'Cat', 'categoryFactor'], ['growth', 'Grow', 'growthFactor(7-day change)'], ['age', 'Age', 'ageFactor(years with no token)']];
   var COLUMNS = [
     ['rank', 'Rank', 'Rank by implied value and its 5th to 95th percentile over the refits', function (x) { return x.r.rank; }],
-    ['name', 'Protocol', 'Name, tier, category and first chain', function (x) { return x.r.name.toLowerCase(); }],
+    ['name', 'Protocol', 'Name, with tier tag, category and first chain beneath', function (x) { return x.r.name.toLowerCase(); }],
     ['tvl', 'TVL', 'Total value locked on the snapshot day', function (x) { return x.r.tvl_usd; }],
     ['g7', '7-day', 'TVL change over 7 days', function (x) { return x.r.change_7d === null ? -1e9 : x.r.change_7d; }],
     ['yrs', 'No token,<br>years', 'Years listed with no token recorded', function (x) { return x.r.years_listed; }],
@@ -221,7 +221,8 @@
     ['odds', 'Odds', 'Peer odds: share of peers of its category and size that record a token', function (x) { return x.r.f.peer; }],
     ['implied', 'Implied value', 'The product of the factors, with its held-out range (log scale)', function (x) { return x.r.implied_value_usd; }],
     ['hr', 'Net per<br>hour', 'Drop minus fees, per hands-on hour', function (x) { return x.e.perHour; }],
-    ['verdict', 'Verdict', 'FARM, MARGINAL or SKIP', function (x) { return x.e.edge / x.e.hours; }]
+    ['verdict', 'Verdict', 'FARM, MARGINAL or SKIP', function (x) { return x.e.edge / x.e.hours; }],
+    ['plan', '', 'Plan button: opens the row with its factors, farm arithmetic and dated plan', null]
   ];
   FACTORS.forEach(function (k) { COLUMNS.push([k[0], k[1], k[2], function (x) { return x.r.f[k[0]]; }, 1]); });
   var TEXT_COLUMNS = { name: 1, fs: 1 };
@@ -271,6 +272,7 @@
   function headRow(columns) {
     return '<tr>' + columns.filter(function (c) { return !c[4]; }).map(function (c) {
       if (c[0] === 'fs') return '<th scope="col" class="fs" title="' + c[2] + '">' + columns.filter(function (k) { return k[4]; }).map(sortButton).join('') + '</th>';
+      if (!c[3]) return '<th></th>';
       return '<th scope="col" class="' + (TEXT_COLUMNS[c[0]] ? '' : 'n') + '"' + (state.sort === c[0] ? ' aria-sort="' + (state.dir === 'desc' ? 'descending' : 'ascending') + '"' : '') + '>' + sortButton(c) + '</th>';
     }).join('') + '</tr>';
   }
@@ -284,19 +286,19 @@
   /** The opened row: the value factor by factor, the farm's arithmetic, when it pays, and the dated plan. */
   function openRow(x) {
     var r = x.r, e = x.e, g = r.range;
-    return '<tr class="pl"><td colspan="10"><p><b>Value</b>TVL ' + usd(r.tvl_usd) + ' × base ' + times(M.base_multiple) + ' × ' + factorLine(r.f) + ' = <b>' + usd(r.implied_value_usd) + '</b> · P25–P75 ' + usd(g.p25) + ' to ' + usd(g.p75) + ' · rank ' + r.rank_lo + '–' + r.rank_hi + '</p>' +
+    return '<tr class="pl"><td colspan="11"><p><b>Value</b>TVL ' + usd(r.tvl_usd) + ' × base ' + times(M.base_multiple) + ' × ' + factorLine(r.f) + ' = <b>' + usd(r.implied_value_usd) + '</b> · P25–P75 ' + usd(g.p25) + ' to ' + usd(g.p75) + ' · rank ' + r.rank_lo + '–' + r.rank_hi + '</p>' +
       '<p><b>Farm</b>' + esc(r.play) + ' on ' + esc(r.chains[0] || 'its chain') + ': ' + usd(e.deposit) + ' in for ' + weeks() + ' weeks · drop ' + usd(e.drop) + ' − fees ' + usd(e.fees) + ' − T-bill ' + usd(e.tbill) + ' = edge ' + signedUsd(e.edge) + ' · ' + e.hours.toFixed(1) + ' h hands-on · main risk: ' + esc(r.risk) + '</p>' +
       '<p style="margin-bottom:8px"><b>When it pays</b>' + whenItPays(r, e) + ' <a href="#p/' + esc(r.slug) + hashTail() + '">Full detail →</a></p>' + stepCards(r.steps) + '</td></tr>';
   }
   function boardRow(x) {
     var r = x.r, e = x.e, g = r.range, f = r.f, open = state.open === r.slug;
     var lo = logPos(g.p10), hi = logPos(g.p90), a = logPos(g.p25), b = logPos(g.p75);
-    return '<tr><td class="n rk"><button type="button" data-open="' + esc(r.slug) + '" aria-expanded="' + open + '" title="Open the plan">' + (open ? '▾' : '▸') + '</button><b>' + r.rank + '</b><small>' + r.rank_lo + '–' + r.rank_hi + '</small></td>' +
-      '<td class="name"><a href="#p/' + esc(r.slug) + hashTail() + '">' + esc(r.name) + '</a><span class="pill t-' + r.tier + '">' + TIER[r.tier] + '</span></td>' +
+    return '<tr><td class="n rk"><b>' + r.rank + '</b><small>' + r.rank_lo + '–' + r.rank_hi + '</small></td>' +
+      '<td class="name"><a href="#p/' + esc(r.slug) + hashTail() + '">' + esc(r.name) + '</a><small><span class="pill t-' + r.tier + '">' + TIER[r.tier] + '</span>' + esc(r.category) + ' · ' + esc(r.chains[0] || '') + (r.chains.length > 1 ? ' +' + (r.chains.length - 1) : '') + '</small></td>' +
       td(usd(r.tvl_usd)) + td(change(r.change_7d)) + td(years(r)) +
       '<td title="' + factorLine(f) + '"><span class="fb">' + FACTORS.map(function (k) { return factorBar(f[k[0]], k[1]); }).join('') + '</span></td>' + td(pct(f.peer)) +
       '<td class="n" title="P10 ' + usd(g.p10) + ', P25 ' + usd(g.p25) + ', P75 ' + usd(g.p75) + ', P90 ' + usd(g.p90) + '"><span class="val">' + usd(r.implied_value_usd) + '</span><span class="rng"><i style="left:' + lo.toFixed(1) + '%;width:' + (hi - lo).toFixed(1) + '%"></i><b style="left:' + a.toFixed(1) + '%;width:' + (b - a).toFixed(1) + '%"></b><u style="left:' + logPos(r.implied_value_usd).toFixed(1) + '%"></u></span></td>' +
-      td(usd(e.perHour)) + '<td>' + pill(e.verdict) + '</td></tr>' + (open ? openRow(x) : '');
+      td(usd(e.perHour)) + '<td>' + pill(e.verdict) + '</td><td><button type="button" data-open="' + esc(r.slug) + '" aria-expanded="' + open + '">' + (open ? 'Close ▴' : 'Plan ▾') + '</button></td></tr>' + (open ? openRow(x) : '');
   }
   function drawBoardTable() {
     var list = filterRows(), counts = { FARM: 0, MARGINAL: 0, SKIP: 0 };
@@ -304,7 +306,7 @@
     drawSide(list);
     shown = sortRows(list, COLUMNS, state.sort, state.dir);
     $('thead').innerHTML = headRow(COLUMNS);
-    $('tbody').innerHTML = list.map(boardRow).join('') || '<tr><td colspan="10" class="empty">No protocol matches these filters. Clear one, or press Reset.</td></tr>';
+    $('tbody').innerHTML = list.map(boardRow).join('') || '<tr><td colspan="11" class="empty">No protocol matches these filters. Clear one, or press Reset.</td></tr>';
     $('vf').innerHTML = [['', 'All ' + list.length], ['FARM', '▲ FARM ' + counts.FARM], ['MARGINAL', '◆ MARGINAL ' + counts.MARGINAL], ['SKIP', '✕ SKIP ' + counts.SKIP]].map(function (v) {
       return '<button type="button" data-v="' + v[0] + '" aria-pressed="' + (state.v === v[0]) + '">' + v[1] + '</button>';
     }).join('');
@@ -369,7 +371,14 @@
       return '<tr><th>' + usd(d) + (k === 1 ? ' · plan' : '') + '</th>' + shares.map(function (s) { var e = farmEconomics(r, d, s / 100, weeks()); return td((e.edge > 0 ? '+' : '') + usd(e.edge), 'c-' + e.verdict); }).join('') + '</tr>';
     }).join('') + '</tbody></table>';
   }
-  /** The farm card: verdict, six figures with their arithmetic, the deposit by drop-share grid, and when it pays. */
+  /** The same farm held for five horizons: drop, fees, T-bill, edge, net per hour and verdict. */
+  function weeksGrid(r) {
+    return '<table class="grid"><thead><tr><th>Weeks held</th><th>Drop</th><th>Fees</th><th>T-bill</th><th>Edge</th><th>Net/h</th><th>Verdict</th></tr></thead><tbody>' + [8, 13, 26, 39, 52].map(function (w) {
+      var e = farmEconomics(r, depositFor(r), dropShare(), w);
+      return '<tr><th>' + w + '</th>' + td(usd(e.drop)) + td(usd(e.fees)) + td(usd(e.tbill)) + td((e.edge > 0 ? '+' : '') + usd(e.edge), 'c-' + e.verdict) + td(usd(e.perHour)) + td(e.verdict, 'c-' + e.verdict) + '</tr>';
+    }).join('') + '</tbody></table>';
+  }
+  /** The farm card: verdict, six figures with their arithmetic, the deposit by drop-share and weeks-held grids, and when it pays. */
   function farmCard(r) {
     var e = economicsNow(r), w = weeks(), visits = Math.floor(w / r.every_weeks);
     return '<h2>Farm verdict and its arithmetic</h2><div class="verdict">' + pill(e.verdict) + '<span>' + (e.verdict === 'FARM' ? 'The edge pays $' + F.hourly_bar_usd + ' a hands-on hour or more.' : e.verdict === 'MARGINAL' ? 'Beats the T-bill, under $' + F.hourly_bar_usd + ' an hour.' : 'The drop does not cover fees plus a T-bill.') + '</span></div>' +
@@ -379,9 +388,7 @@
       tile(usd(e.fees), 'fees', '$' + r.once_usd.toFixed(2) + ' + ' + visits + ' × $' + r.visit_usd.toFixed(2) + ' + ' + Math.round(r.bps_once + r.bps_week * w) + ' bps') +
       tile(signedUsd(e.edge), 'edge over the T-bill', 'after ' + usd(e.tbill) + ' of T-bill interest') +
       tile(e.hours.toFixed(1) + ' h', 'your time', r.once_min + ' min + ' + w + ' × ' + F.watch_min + ' + ' + visits + ' × ' + r.visit_min) +
-      tile(usd(e.perHour), 'net per hour', 'FARM needs edge ≥ ' + usd(F.hourly_bar_usd * e.hours)) + '</div>' + depositGrid(r) +
-      '<p class="pays"><b>When it pays.</b> ' + whenItPays(r, e) + '</p>' +
-      '<p class="note">Mine, not the snapshot’s: deposit size, drop share, pro-rata split, time credit, T-bill rate, fees and minutes. Yield inside the protocol counts as zero.</p>';
+      tile(usd(e.perHour), 'net per hour', 'FARM needs edge ≥ ' + usd(F.hourly_bar_usd * e.hours)) + '</div>' + depositGrid(r) + weeksGrid(r);
   }
   function renderDetail(slug) {
     var r = R.rows.filter(function (x) { return x.slug === slug; })[0];
@@ -402,8 +409,10 @@
       steps.map(function (s) { if (s[2] !== null) v *= s[2]; return flowRow(s[0], s[1], s[2], v, top); }).join('') +
       flowRow('= Implied value', 'the page’s impliedValue() gives ' + usd(impliedValue(r.tvl_usd, r.change_7d, r.years_listed, r.category, r.peer)), null, r.implied_value_usd, top, 'tot') + '</tbody></table>' +
       '<h2 style="margin-top:16px">What moves it: impliedValue() re-run with one figure changed</h2><table class="mini"><thead><tr><th>If</th><th class="n">Size</th><th class="n">Growth</th><th class="n">Age</th><th class="n">Odds</th><th class="n">Value</th><th class="n">Move</th></tr></thead><tbody>' + whatMoves(r) + '</tbody></table>' +
-      '<p class="note">Launch odds ' + pct(f.odds, 1) + ': ' + r.odds_peers_with_token + ' of ' + r.odds_peers + ' weighted peers record a token; the peers’ record, not a forecast. Rank range over ' + M.bootstrap.refits + ' bootstrap refits. Nearest priced peers, real cap/TVL: ' +
-      r.peers.slice(0, 3).map(function (i) { var p = R.priced[i]; return esc(p.name) + ' ' + times(p.real_multiple); }).join(' · ') + '.</p></div>' +
+      '<p class="note">Launch odds ' + pct(f.odds, 1) + ': ' + r.odds_peers_with_token + ' of ' + r.odds_peers + ' weighted peers record a token; the peers’ record, not a forecast. Nearest priced peers, real cap/TVL: ' +
+      r.peers.slice(0, 3).map(function (i) { var p = R.priced[i]; return esc(p.name) + ' ' + times(p.real_multiple); }).join(' · ') + '.</p>' +
+      '<p class="pays"><b>When it pays.</b> ' + whenItPays(r, economicsNow(r)) + '</p>' +
+      '<p class="note">Farm assumptions are mine, not the snapshot’s; yield inside the protocol counts as zero.</p></div>' +
       '<div class="card" id="farm">' + farmCard(r) + '</div></div>' +
       '<h2 style="margin:16px 0 8px">Dated farm plan: ' + esc(r.play) + ' · ' + r.steps.length + ' steps · main risk: ' + esc(r.risk) + ' · typical fee on ' + esc(r.chains[0] || 'its chain') + ' $' + r.tx_usd.toFixed(2) + ' a transaction · written for ' + usd(r.deposit_usd) + ' over ' + F.hold_weeks + ' weeks</h2>' + stepCards(r.steps);
   }
@@ -479,7 +488,7 @@
     state[id.slice(2)] = ev.target.value;
     writeHash();
     if (route.view === 'board') { drawBoardTable(); return; }
-    $('farm').innerHTML = farmCard(R.rows.filter(function (x) { return x.slug === route.slug; })[0]);
+    renderDetail(route.slug);
     $(id).focus();
   });
   main.addEventListener('click', function (ev) {

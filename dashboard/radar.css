@@ -86,15 +86,16 @@ button[aria-pressed=true] { background: var(--ink); color: #fff; border-color: v
 .board th button[aria-pressed=true] { color: var(--go); background: none; }
 .board th.fs { white-space: nowrap; text-align: center; }
 .board th.fs button { width: 30px; padding: 0; font-size: 11.5px; }
-.board td { border-bottom: 1px solid var(--soft); height: 40px; }
+.board td { border-bottom: 1px solid var(--soft); height: 46px; }
 .board tbody tr:hover { background: #faf9f5; }
 .board td { padding: 0 6px; }
 .board td.name { max-width: 0; width: 40%; overflow: hidden; text-overflow: ellipsis; }
-.name a { font-weight: 700; font-size: 14.5px; text-decoration: none; }
-.name small { color: var(--mute); margin-left: 8px; font-size: 12px; }
-.name .pill { margin-left: 8px; }
+.name a { font-weight: 700; font-size: 14.5px; line-height: 1.25; text-decoration: none; }
+.name small { display: block; color: var(--mute); font-size: 12px; line-height: 1.2; }
+.name .pill { margin-right: 6px; line-height: 1.4; }
 .rk { white-space: nowrap; }
-.rk button { border: 0; background: none; height: 24px; padding: 0 2px; color: var(--mute); }
+.board td button { height: 26px; font-size: 12px; }
+.grid { margin-bottom: 8px; }
 .rk b { font-size: 14.5px; } .rk small { color: var(--mute); font-size: 12px; margin-left: 4px; }
 .val { font: 700 14.5px var(--mono); margin-right: 8px; }
 .pos { color: var(--go); } .neg { color: var(--warn); } .dim { color: var(--mute); }
@@ -147,7 +148,7 @@ button[aria-pressed=true] { background: var(--ink); color: #fff; border-color: v
 td.c-FARM { background: var(--go-bg); color: var(--go); font-weight: 700; } td.c-MARGINAL { background: var(--warn-bg); color: var(--warn); font-weight: 600; } td.c-SKIP { color: var(--mute); }
 .pays { background: var(--go-bg); border-radius: 6px; padding: 8px 12px; font-size: 13px; margin-top: 8px; }
 .steps { columns: 2; column-gap: 8px; }
-.step { break-inside: avoid; display: flex; gap: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; font-size: 12.5px; line-height: 1.4; color: var(--ink); }
+.step { break-inside: avoid; display: flex; gap: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; font-size: 12px; line-height: 1.4; color: var(--ink); }
 .step > b { font: 700 16px var(--mono); color: var(--mute); width: 20px; text-align: right; }
 .step .wh { font: 700 12px var(--mono); color: var(--go); margin-right: 8px; }
 .ct { margin-top: 4px; display: flex; gap: 16px; font-size: 12px; color: var(--mute); letter-spacing: .06em; }

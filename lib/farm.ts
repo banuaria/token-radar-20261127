@@ -207,7 +207,13 @@ export const FARM = {
   deposit_base_tvl: 5_000_000,
   deposit_max_usd: 100000,
   deposit_options: [1000, 2500, 5000, 10000, 25000], // the flat sizes the page offers instead
-  drop_share: 0.1, // share of the implied value handed to farmers pro rata to deposits
+  // Share of the implied value handed to farmers pro rata to deposits. The implied value is a market
+  // cap (the comparables' caps count only tokens that float), while a drop is quoted in total supply:
+  // 10% of supply is 20% of the cap when half the supply floats. The snapshot carries no supply
+  // figures, so both numbers are assumptions; the page states them and lets the reader change the share.
+  drop_share: 0.2,
+  drop_of_supply: 0.1,
+  float_share: 0.5,
   hold_weeks: 26,
   full_credit_weeks: 26, // a deposit held for less earns that fraction of its pro-rata drop; longer earns no more
   tbill_rate: 0.04, // annual
@@ -225,7 +231,8 @@ export function planDeposit(tvl: number): number {
 }
 
 export interface PlanStep {
-  text: string;
+  when: string; // the day or week the step falls on, counted from the first deposit
+  text: string; // "<when> · <what to do> Cost: about $x. Time: y."
   cost_usd: number;
   time: string;
 }
@@ -296,7 +303,10 @@ export function buildPlan(p: PlanInput): Plan {
   const add = (text: string, cost: number, mins: number, time?: string): void => {
     const c = round2(cost);
     const t = time ?? `${Math.round(mins)} min`;
-    steps.push({ text: `${text} Cost: about $${c.toFixed(2)}. Time: ${t}.`, cost_usd: c, time: t });
+    // The plan is dated from the first deposit: setup on day 0, entry on day 1, the second position on
+    // day 2, then a weekly watch to the end of the horizon, the unwind, and the claim whenever it opens.
+    const when = ['Day 0', 'Day 0', 'Day 0', 'Day 1', 'Day 1', 'Day 1', 'Day 2', `Weekly ×${weeks}`, `Week ${weeks}`, 'Claim day'][steps.length] ?? 'Any day';
+    steps.push({ when, text: `${when} · ${text} Cost: about $${c.toFixed(2)}. Time: ${t}.`, cost_usd: c, time: t });
   };
   /** A step done once: its fee and minutes go into the plan's one-off totals. */
   const addOnce = (text: string, fee: number, mins: number, scaling = 0): void => {

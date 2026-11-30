@@ -4,9 +4,22 @@
 [![rank](https://make.fun/badge/token-radar-01/banuaria/token-radar-20261127/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/banuaria/token-radar-20261127/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-A token launch radar built from one frozen DefiLlama snapshot (2026-11-14, 758 protocols, a watchlist of 40). It ranks 198 protocols that record no token by `implied value = TVL x fitted multiple x launch odds`, and gives each one a value range, a rank range, a farm verdict and a ten-step farm plan with a cost and a time on every step.
+A token launch radar built from one frozen DefiLlama snapshot (2026-11-14, 758 protocols, a watchlist of 40). It ranks 198 protocols that record no token by
 
-**The multiple** is a ridge regression of ln(market cap / TVL) on the 110 protocols whose token trades with a cap of $1M or more. A term stays only if it lowers the held-out miss (mean absolute log error) in both leave-one-out and walk-forward by listing date:
+`implied value = TVL x base x size factor x category factor x growth factor x age factor x peer odds`
+
+and gives each one a value range, a rank range, a farm verdict and a ten-step farm plan with a cost and a time on every step. Every factor is present for every row, and the page re-derives each row's value from three snapshot figures: TVL, the 7-day change and the years with no token.
+
+| Factor | From | Fitted weight (bootstrap s.e.) | Reads as |
+| --- | --- | --- | --- |
+| Base | 110 priced peers | ln -1.369 (0.164) | 0.25 cap/TVL at $100M of TVL |
+| Size | TVL | -0.503 (0.070) per ln(TVL / $100M) | x0.71 per doubling of TVL |
+| Category | category | ridge 8, shrunk toward 1 | x0.59 to x1.71 |
+| Growth | 7-day TVL change, clamped to 50% | -0.053 (0.043) per 10 points | x0.95 per +10 points |
+| Age | years with no token | 0.010 (0.041) a year, times the odds lift below | x0.57 to x1.55 on the board |
+| Peer odds | peers of its category and size | share that record a token | 36% to 74% |
+
+**The multiple** (base, size, category, growth and the fitted part of age) is one ridge regression of ln(market cap / TVL) on the 110 protocols whose token trades with a cap of $1M or more. Structural terms stay only if they lower the held-out miss (mean absolute log error) in both leave-one-out and walk-forward by listing date. The two named figures, 7-day growth and years with no token, are in every fit by design, under a ridge penalty picked on held-out data:
 
 | Term | Leave-one-out | Walk-forward | Result |
 | --- | --- | --- | --- |
@@ -14,13 +27,10 @@ A token launch radar built from one frozen DefiLlama snapshot (2026-11-14, 758 p
 | TVL: size slope, ln(TVL) | 1.556 to 1.278 | 1.564 to 1.223 | kept |
 | TVL: size curve, ln(TVL) squared | 1.278 to 1.284 | 1.223 to 1.211 | tested, not kept |
 | Category effect (ridge 8) | 1.278 to 1.260 | 1.223 to 1.211 | kept |
-| 7-day growth, linear (clamped to 50%) | 1.260 to 1.270 | 1.211 to 1.220 | tested, not kept |
-| 7-day growth, rank in the snapshot | 1.260 to 1.274 | 1.211 to 1.215 | tested, not kept |
-| 7-day growth, step at 5% | 1.260 to 1.264 | 1.211 to 1.217 | tested, not kept |
-| Years listed | 1.260 to 1.269 | 1.211 to 1.286 | tested, not kept |
 | Chain count | 1.260 to 1.273 | 1.211 to 1.226 | tested, not kept |
+| 7-day growth + years with no token (ridge 256) | 1.260 to 1.266 | 1.211 to 1.216 | in the model, shrunk |
 
-The final model is off by a factor of about 3.5 either way on held-out comparables (3.53 leave-one-out, 3.36 walk-forward on 66 newer listings), so every row carries P10 to P90 and P25 to P75 ranges from the held-out errors. On comparables the bands were not built from, they held 80% and 45% of real caps.
+Stated plainly: growth and years do not lower the held-out miss, they raise it by about 0.005. They are in the model because the board has to answer to all three figures, and the penalty keeps their weights small. The growth weight is negative: among priced peers, TVL that arrived this week is not yet in the market cap. The final model is off by a factor of about 3.5 either way on held-out comparables (3.55 leave-one-out, 3.37 walk-forward on 66 newer listings), so every row carries P10 to P90 and P25 to P75 ranges from the held-out errors. On comparables the bands were not built from, they held 78% and 45% of real caps.
 
 **Launch odds** are the share of a protocol's peers that record a token. A peer weight stays only if it lowers the held-out Brier score both leave-one-out and by five folds:
 
@@ -34,15 +44,15 @@ The final model is off by a factor of about 3.5 either way on held-out comparabl
 | 7-day growth rank | 0.2014 to 0.2066 | 0.2025 to 0.2084 | tested, not kept |
 | 7-day growth direction | 0.2014 to 0.2020 | 0.2025 to 0.2036 | tested, not kept |
 
-This is the peers' record on the snapshot day, not a forecast. **Where the snapshot's three figures enter:** TVL enters the multiple's size term and the odds; years with no token enter the odds, where they give the largest gain; 7-day growth was tested six ways, passed none, and is used only where it is certain, in the farm's share dilution and exit rule.
+This is the peers' record on the snapshot day, not a forecast. The odds are shown in two parts: **peer odds** from peers of the same category and size, and the **lift from years listed**, which is the larger part of the age factor and the best-supported term in the model (Brier 0.229 to 0.201). 7-day growth as a peer weight failed all three ways, so growth enters through the multiple only.
 
-**Uncertainty.** 400 seeded bootstrap refits of the multiple give the base ln multiple -1.305 a standard error of 0.155 and the size slope -0.504 one of 0.071. Each row shows the 5th to 95th percentile of its rank across the refits; the average row moves 37.6 places.
+**Uncertainty.** 400 seeded bootstrap refits of the multiple give the standard errors in the factor table. Each row shows the 5th to 95th percentile of its rank across the refits; the average row moves 39.9 places.
 
-**Farm economics** price a deposit against a T-bill at a chosen plan size, drop share and horizon: modelled drop, fees, net, net per hands-on hour, the yield the deposit would need inside the protocol to match the T-bill, and a FARM / MARGINAL / SKIP verdict. At the defaults (0.05% of the protocol's TVL, between $2,000 and $25,000; 10% drop share; 26 weeks) the board holds 18 FARM, 63 MARGINAL and 117 SKIP. Every plan has ten steps: verify the app and contract, wallet, fund, a $25 test, the category's core action, bounding that category's main risk, a second position (the cheapest other chain, or a second position on the same chain), a weekly watch with a numeric exit rule from the protocol's own TVL and 7-day change, unwinding, and preparing for a claim. Plan size, drop share, time credit, T-bill rate, fees and minutes are my assumptions and are labelled as such.
+**Farm economics** price a deposit against a T-bill at a chosen plan size, drop share and horizon: modelled drop, fees, net, net per hands-on hour, a break-even drop share and a FARM / MARGINAL / SKIP verdict. The default deposit is sized to the pool: $5,000 x sqrt(TVL / $5M), at most $100,000. At that size, a 10% drop share and 26 weeks the board holds 27 FARM, 50 MARGINAL and 121 SKIP. The detail view adds a deposit by drop-share grid, a weeks-held grid, and a table that re-runs the implied value with TVL, the 7-day change or the age changed. Every plan has ten steps: verify the app and contract, wallet, fund, a $25 test, the category's core action, bounding that category's main risk, a second position (the cheapest other chain, or a second position on the same chain), a weekly watch with a numeric exit rule from the protocol's own TVL and 7-day change, unwinding, and preparing for a claim. Plan size, drop share, time credit, T-bill rate, fees and minutes are my assumptions and are labelled as such.
 
 All 758 protocols are accounted for in one group each: 40 watchlist, 20 off-list and 138 below the floor are ranked; 110 are priced comparables; 306 record a token with no usable cap; 144 are set aside (bridges, liquid staking, exchanges, versioned, wrapped or staked by name).
 
-**The dashboard** (`dashboard/`, plain HTML, CSS and JS, no network) has a sortable, searchable, filterable board with plan-size, drop-share and horizon controls that re-price in place, a strip naming the best farms at the current settings, a detail view per protocol at its own URL hash, a tab comparing the model with the real cap/TVL of every priced protocol, and self-checks the page computes from its data. Code: `lib/fit.ts` (multiple, tests, bootstrap), `lib/odds.ts`, `lib/farm.ts`, `lib/radar.ts` (assembly and gate checks), `main.ts`.
+**The dashboard** (`dashboard/`, plain HTML, CSS and JS, no network) has a sortable, searchable, filterable board with a column for every factor, FARM / MARGINAL / SKIP buttons, plan-size, drop-share and horizon controls that re-price in place, plans shown inline under each row, CSV and JSON export, a value-against-TVL scatter, a strip naming the best farms at the settings in force, a detail view per protocol at its own URL hash, a tab comparing the model with the real cap/TVL of every priced protocol, and self-checks the page computes from its data. The page's own `sizeFactor`, `growthFactor`, `ageFactor`, `launchOdds` and `impliedValue` reproduce all 198 values. `main.ts` searches the model code and the page for the name or slug of every ranked protocol and finds none. Code: `lib/fit.ts` (multiple, tests, bootstrap), `lib/odds.ts`, `lib/farm.ts`, `lib/radar.ts` (assembly and gate checks), `main.ts`.
 
 ## Run it
 

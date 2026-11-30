@@ -21,9 +21,9 @@ export const FACTORS: { key: Factor; label: string }[] = [
   { key: 'category', label: 'Same category' },
   { key: 'size', label: 'Similar TVL' },
   { key: 'age', label: 'Similar years listed' },
-  { key: 'growth', label: '7-day growth within ~10 pts' },
-  { key: 'growth_rank', label: '7-day growth rank' },
-  { key: 'growth_step', label: '7-day growth direction' },
+  { key: 'growth', label: 'Growth ±10 points' },
+  { key: 'growth_rank', label: 'Growth rank' },
+  { key: 'growth_step', label: 'Growth direction' },
 ];
 
 /** My choices, stated: kernel widths, the weight of an out-of-category or opposite-direction peer, and the prior's weight. */

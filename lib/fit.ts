@@ -14,9 +14,9 @@ export const NAMED_TERMS: Term[] = ['growth', 'years'];
 export const NAMED_GRID = [1, 4, 16, 64, 256];
 
 export const TERM_LABEL: Record<Term, string> = {
-  size: 'TVL: size slope, ln(TVL)',
-  curve: 'TVL: size curve, ln(TVL)²',
-  category: 'Category effect (ridge)',
+  size: 'Size slope, ln(TVL)',
+  curve: 'Size curve, ln(TVL)²',
+  category: 'Category, ridge',
   growth: '7-day growth',
   growth_rank: '7-day growth, rank',
   growth_step: '7-day growth, ±5% step',
